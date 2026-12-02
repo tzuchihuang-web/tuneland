@@ -3,7 +3,7 @@
 import { SCALE, noteName, pitchStyle, BEATS_PER_BAR } from './config.js';
 import { totalBeats } from './song.js';
 
-const ROW_H = 28;
+const ROW_H = 24;
 
 export function renderGrid(root, song, { res, colW, selected, onCell, focusKey }) {
   const rows = [...SCALE].reverse();

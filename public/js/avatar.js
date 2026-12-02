@@ -60,15 +60,45 @@ export function buildAvatar(look = defaultLook()) {
 }
 
 // The guide: a cube with a face that changes shape to explain each idea.
+// The guide is four voxel blocks plus a face. Each shape is a target layout for the blocks;
+// stepGuide() eases the blocks toward the target, so the cube visibly reshapes itself.
+const Q = (x, y, z, sx, sy, sz) => ({ p: [x, y, z], s: [sx, sy, sz] });
+export const GUIDE_SHAPES = {
+  cube: { blocks: [Q(-.225, 0, -.225, .45, .9, .45), Q(.225, 0, -.225, .45, .9, .45), Q(-.225, 0, .225, .45, .9, .45), Q(.225, 0, .225, .45, .9, .45)], face: Q(0, .1, .455, 1, 1, 1) },
+  stairs: { blocks: [Q(-.6, -.25, 0, .38, .4, .6), Q(-.2, -.1, 0, .38, .7, .6), Q(.2, .05, 0, .38, 1, .6), Q(.6, .2, 0, .38, 1.3, .6)], face: Q(.6, .6, .305, .42, .42, 1) },
+  long: { blocks: [Q(-.9, -.25, 0, .6, .4, .6), Q(-.3, -.25, 0, .6, .4, .6), Q(.3, -.25, 0, .6, .4, .6), Q(.9, -.25, 0, .6, .4, .6)], face: Q(0, -.25, .305, .6, .45, 1) },
+  short: { blocks: [Q(-.75, -.3, 0, .26, .3, .5), Q(-.25, -.3, 0, .26, .3, .5), Q(.25, -.3, 0, .26, .3, .5), Q(.75, -.3, 0, .26, .3, .5)], face: Q(-.25, -.3, .255, .26, .3, 1) },
+  fast: { blocks: [Q(-.35, .3, 0, 1.0, .14, .3), Q(-.55, 0, 0, 1.2, .14, .3), Q(-.25, -.3, 0, .8, .14, .3), Q(.65, 0, 0, .7, .7, .7)], face: Q(.65, .05, .355, .75, .75, 1) },
+  slow: { blocks: [Q(-.35, -.22, -.225, .7, .45, .45), Q(.35, -.22, -.225, .7, .45, .45), Q(-.35, -.22, .225, .7, .45, .45), Q(.35, -.22, .225, .7, .45, .45)], face: Q(0, -.2, .455, .7, .55, 1) },
+  ticket: { blocks: [Q(-.325, .3, 0, .65, .4, .16), Q(.325, .3, 0, .65, .4, .16), Q(-.325, -.1, 0, .65, .4, .16), Q(.325, -.1, 0, .65, .4, .16)], face: Q(0, .1, .085, .9, .9, 1) },
+};
+GUIDE_SHAPES.happy = GUIDE_SHAPES.cube;
+
 export function buildGuide() {
   const g = new THREE.Group();
-  const body = cube('#FFD23A', 0.9, 0.9, 0.9, 0, 0, 0);
-  g.add(body);
-  const eyeL = cube('#1d1d1d', 0.12, 0.16, 0.02, -0.18, 0.1, 0.455), eyeR = cube('#1d1d1d', 0.12, 0.16, 0.02, 0.18, 0.1, 0.455);
-  const mouth = cube('#c1585a', 0.26, 0.06, 0.02, 0, -0.16, 0.455);
-  g.add(eyeL, eyeR, mouth);
-  g.userData = { body, eyeL, eyeR, mouth };
+  const blocks = GUIDE_SHAPES.cube.blocks.map(b => { const m = cube('#FFD23A', ...b.s, ...b.p); g.add(m); return m; });
+  const face = new THREE.Group();
+  const eyeL = cube('#1B1540', 0.12, 0.16, 0.02, -0.18, 0.1, 0), eyeR = cube('#1B1540', 0.12, 0.16, 0.02, 0.18, 0.1, 0);
+  const mouth = cube('#1B1540', 0.26, 0.05, 0.02, 0, -0.16, 0);
+  face.add(eyeL, eyeR, mouth); face.position.set(0, 0.1, 0.455); g.add(face);
+  g.userData = { blocks, face, eyeL, eyeR, mouth, shape: 'cube', t: 0 };
   return g;
+}
+
+export function stepGuide(g, dt, instant) {
+  const u = g.userData, target = GUIDE_SHAPES[u.shape] || GUIDE_SHAPES.cube;
+  const k = instant ? 1 : 1 - Math.exp(-dt * 9);
+  target.blocks.forEach((b, i) => {
+    const m = u.blocks[i];
+    m.position.x += (b.p[0] - m.position.x) * k; m.position.y += (b.p[1] - m.position.y) * k; m.position.z += (b.p[2] - m.position.z) * k;
+    m.scale.x += (b.s[0] - m.scale.x) * k; m.scale.y += (b.s[1] - m.scale.y) * k; m.scale.z += (b.s[2] - m.scale.z) * k;
+  });
+  const f = target.face;
+  u.face.position.x += (f.p[0] - u.face.position.x) * k; u.face.position.y += (f.p[1] - u.face.position.y) * k; u.face.position.z += (f.p[2] - u.face.position.z) * k;
+  u.face.scale.x += (f.s[0] - u.face.scale.x) * k; u.face.scale.y += (f.s[1] - u.face.scale.y) * k;
+  // A happy guide smiles wider.
+  const smile = u.shape === 'happy' ? 0.38 : 0.26;
+  u.mouth.scale.x += (smile - u.mouth.scale.x) * k;
 }
 
 export function buildCar(color = '#FFD23A') {

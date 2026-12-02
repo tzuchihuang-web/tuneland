@@ -2,7 +2,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { BEAT_LEN, BEATS_PER_BAR, PALETTE, pitchStyle } from './config.js';
 import { buildTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
-import { buildAvatar, buildGuide, buildCar } from './avatar.js';
+import { buildAvatar, buildGuide, buildCar, stepGuide } from './avatar.js';
 import { totalBeats } from './song.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
@@ -137,10 +137,16 @@ export class World {
 
   // Where the guide's head is on screen, for the speech bubble.
   guideScreen() {
-    // Use the guide's resting height (not its bob) so the speech bubble stays still and is easy to click.
-    const v = new THREE.Vector3(this.guide.position.x, 1.9 + 0.8, this.guide.position.z).project(this.camera);
     const r = this.canvas.getBoundingClientRect();
-    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, visible: v.z < 1 && this.guide.visible };
+    const toScreen = v => { v.project(this.camera); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, z: v.z }; };
+    if (this.guideDock) {
+      // In a station the bubble sits just right of the guide's corner box, level with its head.
+      const { x, y, size } = this.guideBox;
+      return { x: r.left + x + size * 0.82, y: r.top + r.height - y - size * 0.62, visible: true };
+    }
+    // Use the guide's resting height (not its bob) so the speech bubble stays still and is easy to click.
+    const v = toScreen(new THREE.Vector3(this.guide.position.x, 1.9 + 0.8, this.guide.position.z));
+    return { x: v.x, y: v.y, visible: v.z < 1 && this.guide.visible };
   }
 
   // ---- per frame ----
@@ -179,12 +185,39 @@ export class World {
     const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.12;
     this.guide.position.set(this.walkX + 1.6, 1.9 + bob, PATH_Z + 0.6);
     const park = this.mode === 'hub' || this.mode === 'portrait';
-    this.guide.visible = this.mode === 'hub';
+    this.guide.visible = this.mode === 'hub' || !!this.guideDock;
+    if (this.guideDock) this.guide.visible = true;
+    stepGuide(this.guide, dt, this.reducedMotion);
     this.booths.visible = park; if (this.walker) this.walker.visible = park; if (this.pathMesh) this.pathMesh.visible = park;
     if (this.mode === 'portrait' && this.walker && !this.reducedMotion) this.walker.rotation.y = Math.sin(performance.now() / 1400) * 0.5;
 
     this.updateCamera(dt, b, len, opts);
     this.renderer.render(this.scene, this.camera);
+    if (this.guideDock) this.renderDockedGuide();
+    else if (this.guide.parent !== this.scene) { this.scene.add(this.guide); this.guide.rotation.set(0, 0, 0); }
+  }
+
+  setGuideShape(s) { this.guide.userData.shape = s; }
+
+  // In a station the guide is drawn in its own little scene in the preview's lower-left corner,
+  // so a wide preview never stretches it.
+  get guideBox() { const size = Math.min(170, (this.canvas.clientHeight || 300) * 0.45); return { x: 16, y: (this.canvas.clientWidth || 1000) <= 760 ? 112 : 64, size }; }
+  renderDockedGuide() {
+    if (!this.guideScene) {
+      this.guideScene = new THREE.Scene();
+      this.guideScene.add(new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.6));
+      const sun = new THREE.DirectionalLight(0xffffff, 1.8); sun.position.set(3, 5, 6); this.guideScene.add(sun);
+      this.guideCam = new THREE.PerspectiveCamera(30, 1, 0.1, 50); this.guideCam.position.set(0, 0.45, 4.4); this.guideCam.lookAt(0, 0.15, 0);
+    }
+    if (this.guide.parent !== this.guideScene) this.guideScene.add(this.guide);
+    const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.06;
+    this.guide.position.set(0, bob, 0); this.guide.rotation.set(0, -0.35, 0);
+    const { x, y, size } = this.guideBox;
+    const r = this.renderer; r.autoClear = false; r.clearDepth();
+    r.setScissorTest(true); r.setScissor(x, y, size, size); r.setViewport(x, y, size, size);
+    r.render(this.guideScene, this.guideCam);
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    r.setScissorTest(false); r.setViewport(0, 0, w, h); r.autoClear = true;
   }
 
   updateCamera(dt, b, len, opts) {
@@ -197,7 +230,9 @@ export class World {
       const dist = 42, halfW = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * dist * this.camera.aspect;
       const span = len * BEAT_LEN;
       let x = this.car.position.x;
-      x = span < halfW * 2 ? span / 2 : Math.max(halfW - 2, Math.min(span - halfW + 2, x));
+      // In a station the left part of the view belongs to the guide, so the track shifts right.
+      const pad = this.guideDock ? halfW * 0.42 : 0, room = halfW * 2 - pad;
+      x = span < room ? span / 2 - pad / 2 : Math.max(halfW - 2 - pad, Math.min(span - halfW + 2, x));
       const yMid = this.song.melody.length ? (Math.max(...this.song.melody.map(n => heightAt(this.song, n.start))) + 2) / 2 + 1 : 4;
       pos.set(x, yMid + 3, dist); look.set(x, yMid, 0);
     } else { // ride: third person, behind and above the car

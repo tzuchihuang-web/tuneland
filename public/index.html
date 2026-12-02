@@ -19,10 +19,10 @@
 
 <header id="hud" hidden>
   <a class="brand" href="#/" id="brand" aria-label="Tuneland, back to the park">
-    <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="26" width="8" height="14" rx="1.5" fill="currentColor"/><rect x="16" y="18" width="8" height="22" rx="1.5" fill="currentColor"/><rect x="26" y="10" width="8" height="30" rx="1.5" fill="currentColor"/><rect x="36" y="20" width="8" height="20" rx="1.5" fill="currentColor"/></svg>
+    <svg viewBox="0 0 64 40" aria-hidden="true"><path d="M3 34 C 12 34, 14 8, 24 8 S 34 26, 40 26 S 50 12, 61 12" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M10 34v4M24 12v26M40 29v9M54 14v24" stroke="currentColor" stroke-width="2.5" opacity=".55"/><rect x="17" y="1" width="13" height="7" rx="2" fill="#FFD23A" stroke="currentColor" stroke-width="2"/></svg>
     <span>Tuneland</span>
   </a>
-  <nav id="station-nav" aria-label="Stations"></nav>
+  <nav id="station-nav" class="route" aria-label="Stations"><ol id="route-list"></ol></nav>
   <div class="hud-actions">
     <button id="btn-badges" class="pill-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.3 1 6.3L12 16.6 6.5 19.5l1-6.3L3 8.9 9 8z" fill="currentColor"/></svg><span id="badge-count">Badges</span></button>
     <button id="btn-sound" class="icon-btn" aria-pressed="false"><span aria-hidden="true">♪</span><span class="visually-hidden">Mute sound</span></button>
@@ -79,18 +79,16 @@
       <button id="cc-view" class="btn ghost small-btn">Ride view</button>
     </div>
     <div class="station-panel">
-      <div class="guide-col">
-        <h2 id="station-title" tabindex="-1"></h2>
-        <div class="guide-dock">
-          <svg id="guide-svg" viewBox="0 0 120 96" aria-hidden="true"></svg>
-          <div class="dock-bubble">
-            <p id="dock-text" aria-live="polite"></p>
-            <div id="dock-actions" class="bubble-actions"></div>
-          </div>
-        </div>
-        <ul id="station-goals" class="goals" aria-label="Things to try"></ul>
+      <!-- The guide stands in the preview's corner; its speech bubble sits beside it -->
+      <div id="dock" class="dock-bubble" role="region" aria-label="Guide">
+        <p id="dock-text" aria-live="polite"></p>
+        <div id="dock-actions" class="bubble-actions"></div>
       </div>
       <div class="edit-col">
+        <div class="edit-head">
+          <h2 id="station-title" class="visually-hidden" tabindex="-1"></h2>
+          <ul id="station-goals" class="goals" aria-label="Things to try"></ul>
+        </div>
         <div id="station-body"></div>
       </div>
       <div class="station-foot">

@@ -33,6 +33,7 @@ function show(name, modeClass = name) {
   document.body.className = 'mode-' + modeClass + (P.settings.reducedMotion ? ' reduced-motion' : '');
   $('hud').hidden = !['hub', 'station'].includes(name);
   $('bubble').hidden = name !== 'hub';
+  world.guideDock = name === 'station';
   world.resize(); syncBadgeCount();
 }
 let toastTimer;
@@ -139,7 +140,7 @@ $('setup-next').addEventListener('click', () => {
 });
 
 // ---------- hub: the guide talks from above its own head ----------
-const hubTalk = new Conversation({ text: $('bubble-text'), actions: $('bubble-actions') });
+const hubTalk = new Conversation({ text: $('bubble-text'), actions: $('bubble-actions'), onShape: s => world.setGuideShape(s) });
 let lastNear = undefined;
 
 function goHub() {
@@ -213,32 +214,22 @@ document.addEventListener('keyup', e => {
 });
 
 function renderNav() {
-  const nav = $('station-nav'); nav.innerHTML = '';
+  // Route map: one circle per station, joined by a line. Filled circles are stations you have visited.
+  const list = $('route-list'); list.innerHTML = '';
   for (const st of STATIONS) {
-    const b = document.createElement('button'); b.className = 'nav-stop'; b.disabled = !isOpen(st);
-    b.innerHTML = `<span class="dot" style="background:${st.color}"></span>${st.num}.<span class="nav-name"> ${esc(st.name)}</span>${isDone(st.id) ? ' ✓' : ''}`;
-    b.setAttribute('aria-label', `Station ${st.num}, ${st.name}${isDone(st.id) ? ', finished' : isOpen(st) ? '' : ', locked'}`);
-    if (station === st.id) b.setAttribute('aria-current', 'step');
+    const visited = !!(P.stations[st.id]?.toured || isDone(st.id)), here = screen === 'station' && station === st.id;
+    const li = document.createElement('li'); li.className = 'route-item' + (visited ? ' visited' : '') + (here ? ' here' : '');
+    const b = document.createElement('button'); b.className = 'route-stop'; b.disabled = !isOpen(st);
+    b.innerHTML = `<span class="node" aria-hidden="true">${isDone(st.id) ? '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : st.num}</span><span class="route-name">${esc(st.name)}</span>`;
+    b.setAttribute('aria-label', `Station ${st.num}, ${st.name}${isDone(st.id) ? ', finished' : visited ? ', visited' : isOpen(st) ? ', not visited yet' : ', locked'}`);
+    if (here) b.setAttribute('aria-current', 'step');
     b.addEventListener('click', () => { if (screen === 'station') openStation(st.id); else walkTo(st.x); });
-    nav.append(b);
+    li.append(b); list.append(li);
   }
 }
 
-// ---------- the guide's shapes ----------
-const cube = (x, y, w, h, c = '#FFD23A') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${c}" stroke="#1B1540" stroke-width="2.5"/>`;
-const face = (x, y, s = 1, mood = 'calm') => `<rect x="${x - 9 * s}" y="${y - 5 * s}" width="${5 * s}" height="${7 * s}" fill="#1B1540"/><rect x="${x + 4 * s}" y="${y - 5 * s}" width="${5 * s}" height="${7 * s}" fill="#1B1540"/>` +
-  (mood === 'happy' ? `<path d="M${x - 7 * s} ${y + 6 * s} Q${x} ${y + 13 * s} ${x + 7 * s} ${y + 6 * s}" stroke="#c1585a" stroke-width="${3 * s}" fill="none" stroke-linecap="round"/>` : `<rect x="${x - 6 * s}" y="${y + 7 * s}" width="${12 * s}" height="${3 * s}" fill="#c1585a"/>`);
-const SHAPES = {
-  cube: () => cube(30, 14, 60, 60) + face(60, 40, 1.3),
-  happy: () => cube(30, 10, 60, 60) + face(60, 36, 1.3, 'happy') + '<path d="M18 20l6 4M102 20l-6 4M14 40h7M106 40h-7" stroke="#1B1540" stroke-width="3" stroke-linecap="round"/>',
-  stairs: () => cube(6, 62, 28, 28, '#FBE3A1') + cube(36, 40, 28, 50, '#FCD574') + cube(66, 10, 34, 80) + face(83, 30, 1),
-  long: () => cube(4, 34, 112, 30) + face(22, 46, 1),
-  short: () => cube(46, 40, 28, 28) + face(60, 52, .8),
-  fast: () => '<path d="M6 30h22M2 46h26M8 62h20" stroke="#1B1540" stroke-width="4" stroke-linecap="round"/>' + cube(36, 18, 60, 60) + face(66, 44, 1.3),
-  slow: () => cube(30, 30, 60, 52) + face(60, 52, 1.2) + '<path d="M58 22q6-10 14-4" stroke="#1B1540" stroke-width="3" fill="none"/>',
-  ticket: () => cube(18, 14, 60, 60) + face(48, 40, 1.3, 'happy') + '<rect x="72" y="52" width="42" height="28" rx="4" fill="#fff" stroke="#1B1540" stroke-width="3"/><path d="M80 62h26M80 70h18" stroke="#1B1540" stroke-width="3"/>',
-};
-const setShape = s => { $('guide-svg').innerHTML = (SHAPES[s] || SHAPES.cube)(); };
+// ---------- the guide's shapes: the 3D cube reshapes itself (see avatar.js) ----------
+const setShape = s => world.setGuideShape(s);
 
 // ---------- stations: the guide explains, waits for you to try, then hands over ----------
 const dock = new Conversation({ text: $('dock-text'), actions: $('dock-actions'), onShape: setShape });
@@ -295,6 +286,11 @@ const GOALS = {
 const usesAllFive = s => [0, 2, 4, 7, 9].every(pc => s.melody.some(n => n.midi % 12 === pc));
 function hasRest(s) { if (!s.melody.length) return false; let t = 0; for (const n of s.melody) { if (n.start > t) return true; t = n.start + n.dur; } return t < S.totalBeats(s); }
 
+// Size beat columns so a whole 8-bar song fits the editing area (16 bars scroll). Never below 28px per beat.
+function fitCol() {
+  const avail = ($('station-body').clientWidth || innerWidth - 40) - 96;
+  return Math.max(28, Math.floor(avail / (Math.min(P.song.bars, 8) * 4)));
+}
 function openStation(id) {
   station = id; selectedNote = null; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song);
   if (id === 'tempo') triedTempos = new Set([P.song.bpm]);
@@ -310,7 +306,7 @@ function openStation(id) {
   renderStation();
   const seen = P.stations[id]?.toured;
   dock.start(seen ? [freeStep(`Welcome back to ${st.name}. Change anything you like. Press Hear the tips again for the walkthrough.`)] : SCRIPTS[id]());
-  if (!seen) { P.stations[id] = { ...(P.stations[id] || {}), toured: true }; save(); }
+  if (!seen) { P.stations[id] = { ...(P.stations[id] || {}), toured: true }; save(); renderNav(); }
   $('station-title').focus();
 }
 $('st-tips').addEventListener('click', () => { dock.start(SCRIPTS[station]()); dock.focusFirst(); });
@@ -325,7 +321,7 @@ function renderStation() {
       <button class="btn ghost small-btn" id="clear-mel">Clear all notes</button></div><div id="grid"></div>`;
     body.querySelectorAll('[data-bars]').forEach(b => b.addEventListener('click', () => change(() => S.setBars(song, +b.dataset.bars), `Song is now ${b.dataset.bars} bars long.`)));
     $('clear-mel').addEventListener('click', () => change(() => { song.melody = []; }, 'All notes cleared. The track is flat.'));
-    const g = renderGrid($('grid'), song, { res: 1, colW: 34, focusKey, onCell: ({ midi, beat }) => {
+    const g = renderGrid($('grid'), song, { res: 1, colW: fitCol(), focusKey, onCell: ({ midi, beat }) => {
       focusKey = { midi, beat };
       let result;
       change(() => { result = S.setPitchAt(song, beat, midi); }, null);
@@ -347,14 +343,14 @@ function renderStation() {
       <div id="grid"></div>`;
     body.querySelectorAll('[data-len]').forEach(b => b.addEventListener('click', () => setLen(+b.dataset.len)));
     $('rm-note').addEventListener('click', removeSelected);
-    const g = renderGrid($('grid'), song, { res: 0.5, colW: 26, selected: sel, focusKey, onCell: ({ midi, beat }) => {
+    const g = renderGrid($('grid'), song, { res: 1, colW: fitCol(), selected: sel, focusKey, onCell: ({ midi, beat }) => {
       focusKey = { midi, beat };
       const hit = S.noteAt(song, beat);
       if (hit && hit.midi === midi) {
         selectedNote = hit; engine.playNote(hit.midi, hit.dur * 60 / song.bpm); engine.seek(Math.max(0, hit.start - 1));
         announce(`Selected ${noteName(hit.midi)}, ${lengthWords(hit.dur)}.`); renderStation(); dock.emit('select', {}); return;
       }
-      if (selectedNote && midi === selectedNote.midi && beat >= selectedNote.start + selectedNote.dur && !hit) return setLen(beat + 0.5 - selectedNote.start);
+      if (selectedNote && midi === selectedNote.midi && beat >= selectedNote.start + selectedNote.dur && !hit) return setLen(beat + 1 - selectedNote.start);
       let added;
       change(() => { S.setPitchAt(song, beat, midi, 0.5); added = S.noteStartingAt(song, beat); }, null);
       selectedNote = added; engine.playNote(midi, 0.3); announce(`Added a short ${noteName(midi)} at ${beatLabel(beat)}. It is selected.`); renderStation();
@@ -630,7 +626,16 @@ engine.setMuted(P.settings.muted); syncSoundBtn();
 world.setLook(P.look); refreshWorldSong();
 if (location.hash.startsWith('#/ride?c=')) $('btn-enter').textContent = 'Open the coaster';
 let last = performance.now(), uiTick = 0;
+function placeDock() {
+  const d = $('dock');
+  if (screen !== 'station' || innerWidth <= 760) { d.style.left = d.style.top = ''; d.dataset.x = d.dataset.y = ''; return; }
+  const g = world.guideScreen();
+  const x = Math.round(g.x + 10), y = Math.round(Math.max(d.offsetHeight + 64, g.y));
+  if (Math.abs(x - (+d.dataset.x || 0)) < 3 && Math.abs(y - (+d.dataset.y || 0)) < 3) return;
+  d.dataset.x = x; d.dataset.y = y; d.style.left = x + 'px'; d.style.top = y + 'px';
+}
 function placeBubble() {
+  placeDock();
   const b = $('bubble'); if (b.hidden) return;
   const g = world.guideScreen();
   const w = b.offsetWidth, half = w / 2, margin = 12;
@@ -667,3 +672,7 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 window.__tuneland = { world, engine, get profile() { return P; } }; // for automated tests
+
+// Refit the note grid when the window changes size.
+let refitTimer;
+addEventListener('resize', () => { clearTimeout(refitTimer); refitTimer = setTimeout(() => { if (screen === 'station' && (station === 'pitch' || station === 'length')) renderStation(); }, 200); });
