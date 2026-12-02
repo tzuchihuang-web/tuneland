@@ -181,7 +181,7 @@ function renderNav() {
   const nav = $('station-nav'); nav.innerHTML = '';
   for (const st of STATIONS) {
     const b = document.createElement('button'); b.className = 'nav-stop'; b.disabled = !isOpen(st);
-    b.innerHTML = `<span class="dot" style="background:${st.color}"></span>${st.num}. ${esc(st.short)}${isDone(st.id) ? ' ✓' : ''}`;
+    b.innerHTML = `<span class="dot" style="background:${st.color}"></span>${st.num}<span class="nav-name">. ${esc(st.short)}</span>${isDone(st.id) ? ' ✓' : ''}`;
     b.setAttribute('aria-label', `Station ${st.num}, ${st.name}${isDone(st.id) ? ', finished' : isOpen(st) ? '' : ', locked'}`);
     if (station === st.id) b.setAttribute('aria-current', 'step');
     b.addEventListener('click', () => { if (screen === 'station') openStation(st.id); else world.walkTarget = st.x; });

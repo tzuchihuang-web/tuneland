@@ -63,8 +63,8 @@ body.mode-ride #hud, body.mode-start #hud, body.mode-share #hud { display: none;
 .card-screen { display: grid; place-items: center; background: rgba(159, 211, 245, .35); padding: 16px; overflow: auto; }
 .start-card { max-width: 560px; text-align: left; }
 .side-screen .panel { position: absolute; left: 0; top: 0; bottom: 0; width: 50vw; background: var(--cream); border-right: 2px solid var(--ink); padding: 72px 22px 18px; overflow-y: auto; }
-.station-panel { padding-top: 116px !important; }
-@media (min-width: 1500px) { .station-panel { padding-top: 72px !important; } }
+body.mode-station .nav-name { display: none; }
+body.mode-station #station-nav { flex-wrap: nowrap; }
 #screen-setup .panel { padding-top: 24px; }
 @media (max-width: 860px) {
   .side-screen .panel { width: 100vw; top: 40vh; padding-top: 16px; border-right: 0; border-top: 2px solid var(--ink); }
