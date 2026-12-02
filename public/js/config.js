@@ -23,6 +23,8 @@ export const PITCH_STYLE = {
   4: { color: '#E8B923', symbol: '▲', word: 'triangle' }, // E
   7: { color: '#2FA37A', symbol: '✚', word: 'cross' },    // G
   9: { color: '#4B78DB', symbol: '◆', word: 'diamond' },  // A
+  5: { color: '#9B6BD6', symbol: '✱', word: 'star' },     // F (chords only)
+  11: { color: '#7D8799', symbol: '▼', word: 'down triangle' }, // B (chords only)
 };
 export function pitchStyle(midi) { return PITCH_STYLE[midi % 12] || { color: '#999999', symbol: '○', word: 'ring' }; }
 
@@ -35,6 +37,25 @@ export const LENGTHS = [
   { beats: 4, name: 'Very long', detail: 'four beats' },
 ];
 
+// Loud & Soft: one level per bar.
+export const DYNAMICS = [
+  null,
+  { id: 1, name: 'Soft', mark: 'p', gain: 0.38 },
+  { id: 2, name: 'Medium', mark: 'mf', gain: 0.7 },
+  { id: 3, name: 'Loud', mark: 'f', gain: 1 },
+];
+
+// Chords: the six most common chords in C major. Notes sit below the melody.
+export const CHORDS = {
+  C: { name: 'C major', notes: [48, 52, 55], mood: 'bright' },
+  Dm: { name: 'D minor', notes: [50, 53, 57], mood: 'gentle' },
+  Em: { name: 'E minor', notes: [52, 55, 59], mood: 'gentle' },
+  F: { name: 'F major', notes: [53, 57, 60], mood: 'bright' },
+  G: { name: 'G major', notes: [55, 59, 62], mood: 'bright' },
+  Am: { name: 'A minor', notes: [57, 60, 64], mood: 'gentle' },
+};
+export const CHORD_IDS = Object.keys(CHORDS);
+
 export const INSTRUMENTS = {
   piano: { label: 'Piano', samples: [53, 57, 61, 65, 69, 73, 77, 81, 85, 89], dir: 'piano', release: 0.25 },
   xylophone: { label: 'Xylophone', samples: [55, 60, 67, 72, 79, 84], dir: 'xylophone', release: 0.12 },
@@ -42,7 +63,7 @@ export const INSTRUMENTS = {
 
 export const ENVIRONMENTS = {
   meadow: { label: 'Meadow', available: true },
-  water: { label: 'On the water', available: false },
+  water: { label: 'On the water', available: true },
   stars: { label: 'Starry night', available: false },
 };
 

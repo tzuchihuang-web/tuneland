@@ -1,13 +1,19 @@
 // The 3D world: meadow, park path with station booths, and the player's coaster.
 import * as THREE from '../vendor/three.module.js';
-import { BEAT_LEN, BEATS_PER_BAR, PALETTE, pitchStyle } from './config.js';
+import { BEAT_LEN, BEATS_PER_BAR, PALETTE, pitchStyle, TRACK_BASE, CHORDS } from './config.js';
 import { buildTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide } from './avatar.js';
 import { totalBeats } from './song.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const lambert = c => new THREE.MeshLambertMaterial({ color: c });
-export const PATH_Z = 13;
+// The park: a winding queue path (x, z) like a theme-park line. It snakes past every station and
+// ends at the boarding platform beside the coaster's lift hill.
+export const PARK = {
+  path: [[72, 50], [60, 46], [46, 46], [32, 47], [19, 43], [13, 36], [20, 31], [33, 30.5], [46, 30], [60, 27], [64, 21.5], [53, 18], [41, 17.5], [28, 18], [16, 16], [6, 12.5], [-3, 9], [-4.5, 6]],
+  spots: [[60, 46], [32, 47], [20, 31], [46, 30], [53, 18], [28, 18], [-4.5, 6]],
+};
+const LIFT = { x0: -9, x1: -0.5, y: 1.55 }; // boarding level and where the lift hill starts
 
 export class World {
   constructor(canvas) {
@@ -17,7 +23,7 @@ export class World {
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
-    this.scene.background = skyTexture();
+    this.sky = skyTexture(); this.scene.background = this.sky.texture; this.haze = new THREE.Color(PALETTE.haze);
     this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 70, 170);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400);
     this.mode = 'hub'; this.reducedMotion = false; this.song = null; this.beat = 0;
@@ -25,11 +31,14 @@ export class World {
     this.lights(); this.ground();
     this.coaster = new THREE.Group(); this.scene.add(this.coaster);
     this.decor = new THREE.Group(); this.scene.add(this.decor);
-    this.booths = new THREE.Group(); this.scene.add(this.booths);
+    this.park = new THREE.Group(); this.scene.add(this.park);
+    this.booths = new THREE.Group(); this.park.add(this.booths);
+    this.lift = new THREE.Group(); this.scene.add(this.lift);
+    this.buildPark();
     this.car = buildCar(); this.scene.add(this.car);
     this.rider = null; this.walker = null;
     this.guide = buildGuide(); this.scene.add(this.guide);
-    this.walkX = -4; this.walkTarget = null;
+    this.walkS = 0; this.walkTarget = null; this.boarding = null; this.seated = false; this.carAt = 0;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
   }
@@ -51,10 +60,96 @@ export class World {
       m4.makeScale(2, 1, 2).setPosition(x, -0.5, z); inst.setMatrixAt(i, m4);
       c.set(((x + z) / 2) % 2 ? PALETTE.grass : PALETTE.grassDark); inst.setColorAt(i++, c);
     }
-    inst.receiveShadow = true; this.scene.add(inst);
-    const path = new THREE.Mesh(box, lambert(PALETTE.path));
-    path.scale.set(84, 0.1, 3.2); path.position.set(34, 0.02, PATH_Z); path.receiveShadow = true; this.scene.add(path); this.pathMesh = path;
+    inst.receiveShadow = true; this.scene.add(inst); this.groundInst = inst;
+    // Wave crests, only shown on the water.
+    this.waves = new THREE.Group(); this.scene.add(this.waves);
+    const crest = lambert(0xf2f7ff);
+    for (let k = 0; k < 90; k++) {
+      const m = new THREE.Mesh(box, crest); const x = -20 + (k * 37) % 130, z = ((k * 53) % 100) - 50;
+      if (Math.abs(z) < 4) continue;
+      m.scale.set(1.6, 0.18, 0.5); m.position.set(x, 0.05, z); m.userData.phase = (k % 4) / 4; this.waves.add(m);
+    }
+    this.env = null; this.applyEnv('meadow');
   }
+
+  // Meadow or water: the environment decides which things show the music, never what they show.
+  applyEnv(env) {
+    if (this.env === env) return; this.env = env;
+    const water = env === 'water', c = new THREE.Color(); let i = 0;
+    for (let x = -30; x < 110; x += 2) for (let z = -60; z < 60; z += 2) {
+      c.set(water ? (((x + z) / 2) % 2 ? 0x5a96f2 : 0x5290ee) : (((x + z) / 2) % 2 ? PALETTE.grass : PALETTE.grassDark)); this.groundInst.setColorAt(i++, c);
+    }
+    this.groundInst.instanceColor.needsUpdate = true;
+    this.waves.visible = water;
+    if (this.pathMesh) this.pathMesh.material.color.set(water ? 0xe8d3ae : PALETTE.path);
+  }
+
+  buildPark() {
+    const pts = PARK.path.map(([x, z]) => new THREE.Vector3(x, 0.06, z));
+    this.curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    this.pathLen = this.curve.getLength();
+    this.pathPts = this.curve.getSpacedPoints(700);
+    this.spotS = PARK.spots.map(([x, z]) => this.nearestS(x, z));
+    // Path surface: a ribbon that follows the curve.
+    const W = 1.7, pos = [], idx = [];
+    this.pathPts.forEach((p, i) => {
+      const n = this.normalAt(i / 700 * this.pathLen);
+      pos.push(p.x + n.x * W, 0.06, p.z + n.z * W, p.x - n.x * W, 0.06, p.z - n.z * W);
+      if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    });
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
+    const ribbon = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: PALETTE.path, side: THREE.DoubleSide })); ribbon.receiveShadow = true;
+    this.park.add(ribbon); this.pathMesh = ribbon;
+    // Queue rails on both edges, and lamp posts, like a theme-park line.
+    for (const [side, color] of [[1, 0x78fa7d], [-1, 0x1b91f8]]) {
+      const edge = this.pathPts.map((p, i) => { const n = this.normalAt(i / 700 * this.pathLen); return new THREE.Vector3(p.x + n.x * W * side, 0.75, p.z + n.z * W * side); });
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 500, 0.09, 6, false), lambert(color));
+      tube.castShadow = true; this.park.add(tube);
+    }
+    const postMat = lambert(0x1b1540), bulbMat = new THREE.MeshLambertMaterial({ color: 0xffd23a, emissive: 0x4d3a00 });
+    for (let s = 1; s < this.pathLen - 4; s += 4) {
+      if (this.spotS.some(v => Math.abs(v - s) < 3.5)) continue;
+      const p = this.curve.getPointAt(s / this.pathLen), n = this.normalAt(s);
+      for (const side of [1, -1]) {
+        const post = new THREE.Mesh(box, postMat); post.scale.set(0.12, 0.9, 0.12); post.position.set(p.x + n.x * W * side, 0.45, p.z + n.z * W * side);
+        const bulb = new THREE.Mesh(box, bulbMat); bulb.scale.setScalar(0.22); bulb.position.set(post.position.x, 1.0, post.position.z);
+        this.park.add(post, bulb);
+      }
+    }
+    // Boarding platform beside the lift hill, with steps down to the end of the path.
+    const deck = new THREE.Mesh(box, lambert(0xfffdf6)); deck.scale.set(9, LIFT.y - 0.2, 3.6); deck.position.set(-5, (LIFT.y - 0.2) / 2, 2.4); deck.receiveShadow = true; deck.castShadow = true;
+    const edgeStripe = new THREE.Mesh(box, lambert(0xffd23a)); edgeStripe.scale.set(9, 0.06, 0.3); edgeStripe.position.set(-5, LIFT.y - 0.17, 0.75);
+    this.park.add(deck, edgeStripe);
+    for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(box, lambert(0xe9e4f5)); const h = (LIFT.y - 0.2) * (k + 1) / 4; st.scale.set(2.4, h, 0.7); st.position.set(-4.5, h / 2, 4.55 + (2 - k) * 0.7); st.receiveShadow = true; this.park.add(st); }
+    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.2); this.park.add(sign);
+    for (const x of [-9, -1]) { const pole = new THREE.Mesh(box, lambert(0xffffff)); pole.scale.set(0.25, 3.2, 0.25); pole.position.set(x, LIFT.y + 1.4, 3.6); this.park.add(pole); }
+  }
+
+  nearestS(x, z) {
+    let best = 0, min = Infinity;
+    this.pathPts.forEach((p, i) => { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < min) { min = d; best = i; } });
+    return best / 700 * this.pathLen;
+  }
+  normalAt(s) { const t = this.curve.getTangentAt(Math.max(0, Math.min(1, s / this.pathLen))); return new THREE.Vector3(-t.z, 0, t.x).normalize(); }
+  pathPoint(s) { return this.curve.getPointAt(Math.max(0, Math.min(1, s / this.pathLen))); }
+
+  // The lift hill: from the platform up to the first note's height. The car waits here before a ride.
+  buildLift(song) {
+    disposeGroup(this.lift); this.scene.remove(this.lift); this.lift = new THREE.Group(); this.scene.add(this.lift);
+    const top = pointAt(song, 0), steps = 24;
+    this.liftPath = t => new THREE.Vector3(LIFT.x0 + (LIFT.x1 - LIFT.x0) * t, LIFT.y + 0.25 + (top.y - LIFT.y - 0.25) * (t < 0.45 ? 0 : (t - 0.45) / 0.55), 0);
+    for (let i = 0; i < steps; i++) {
+      const a = this.liftPath(i / steps), c = this.liftPath((i + 1) / steps), mid = a.clone().add(c).multiplyScalar(0.5);
+      const dir = c.clone().sub(a), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.clone().normalize());
+      const plank = new THREE.Mesh(box, lambert(PALETTE.plank)); plank.scale.set(dir.length() + 0.02, 0.22, 1.7); plank.position.copy(mid).add(new THREE.Vector3(0, -0.12, 0)); plank.quaternion.copy(q);
+      this.lift.add(plank);
+      for (const z of [-0.62, 0.62]) { const r = new THREE.Mesh(box, lambert(PALETTE.rail)); r.scale.set(dir.length() + 0.02, 0.16, 0.16); r.position.copy(mid).add(new THREE.Vector3(0, 0.05, z)); r.quaternion.copy(q); this.lift.add(r); }
+    }
+    const pil = new THREE.Mesh(box, lambert(PALETTE.pillar)); const ph = Math.max(0.2, top.y - 0.4); pil.scale.set(0.5, ph, 0.5); pil.position.set(-1.2, ph / 2, 0); this.lift.add(pil);
+  }
+
+  // Walk from the end of the path, up the platform steps and into the car. Calls done() when seated.
+  board(done) { this.boarding = { t: 0, done, from: this.walker.position.clone() }; }
 
   resize() {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1;
@@ -66,28 +161,73 @@ export class World {
     if (this.walker) this.scene.remove(this.walker);
     this.rider = buildAvatar(look); this.rider.position.set(-0.2, 0.55, 0); this.rider.rotation.y = Math.PI / 2; this.rider.scale.setScalar(0.85);
     this.car.add(this.rider);
-    this.walker = buildAvatar(look); this.walker.position.set(this.walkX, 0, PATH_Z); this.scene.add(this.walker);
+    this.walker = buildAvatar(look); this.walker.position.copy(this.pathPoint(this.walkS)).setY(0); this.scene.add(this.walker);
   }
 
   // Rebuild everything that depends on the song.
   setSong(song) {
     this.song = song;
+    this.applyEnv(song.env === 'water' ? 'water' : 'meadow');
     disposeGroup(this.coaster); this.scene.remove(this.coaster);
     this.coaster = buildTrack(song); this.scene.add(this.coaster);
+    this.buildLift(song);
     disposeGroup(this.decor); this.scene.remove(this.decor);
     this.decor = new THREE.Group(); this.scene.add(this.decor);
-    this.trees = []; this.flowers = [];
-    // One tree per bar (the meter). It sways in time with the beat.
+    this.trees = []; this.flowers = []; this.critters = [];
+    const water = this.env === 'water';
+    // Loud & Soft: each bar's level decides how busy the park is beside it. Soft is open and calm,
+    // loud is crowded. Trees (or boats) sway with the beat; how far they sway follows the level too.
+    const spots = [[2, 6.5], [1, -6.5], [3, 9.5], [0.5, -9.5], [2.5, 12.5], [1.5, -12.5]];
     for (let bar = 0; bar < song.bars; bar++) {
-      const t = this.tree(); t.position.set((bar * BEATS_PER_BAR + 2) * BEAT_LEN, 0, bar % 2 ? -6 : 6.5);
-      this.decor.add(t); this.trees.push(t);
+      const level = song.dyn?.[bar] || 2, count = [0, 1, 2, 5][level];
+      for (let k = 0; k < count; k++) {
+        const [dx, z] = spots[k];
+        const t = water ? this.boat() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
+        if (level === 1) t.scale.setScalar(0.7);
+        t.userData.level = level; this.decor.add(t); this.trees.push(t);
+      }
+      if (level === 3) for (const z of [4.6, -4.8]) {
+        const cr = water ? this.fish() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
+        this.decor.add(cr); this.critters.push(cr);
+      }
     }
-    // One flower per note: note colour, opens while the note sounds, stays open as long as the note lasts.
+    // One flower (or buoy) per note: note colour, opens while the note sounds, stays open as long as the note lasts.
     song.melody.forEach((n, i) => {
-      const f = this.flower(pitchStyle(n.midi).color); f.scale.setScalar(1.7);
-      f.position.set(n.start * BEAT_LEN, 0, i % 2 ? -3.2 : 3.4);
+      const f = water ? this.buoy(pitchStyle(n.midi).color) : this.flower(pitchStyle(n.midi).color); f.scale.setScalar(1.7);
+      f.position.set(n.start * BEAT_LEN, 0, i % 2 ? -3.4 : 3.4);
       f.userData.note = n; this.decor.add(f); this.flowers.push(f);
     });
+  }
+
+  boat() {
+    const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
+    const hull = new THREE.Mesh(box, lambert(0xfffdf6)); hull.scale.set(2.6, 0.6, 1.2); hull.position.y = 0.3; hull.castShadow = true;
+    const keel = new THREE.Mesh(box, lambert(0x1b1540)); keel.scale.set(2.2, 0.2, 1.0); keel.position.y = 0.05;
+    const mast = new THREE.Mesh(box, lambert(0x3a3270)); mast.scale.set(0.12, 2.8, 0.12); mast.position.y = 2;
+    const sail = new THREE.Mesh(box, lambert(0xff8fc7)); sail.scale.set(1.3, 1.9, 0.08); sail.position.set(0.7, 2.1, 0); sail.castShadow = true;
+    pivot.add(hull, keel, mast, sail); g.userData.pivot = pivot; g.userData.sail = sail; return g;
+  }
+  buoy(color) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(box, lambert(0xfffdf6)); base.scale.set(0.5, 0.35, 0.5); base.position.y = 0.15;
+    const head = new THREE.Group(); head.position.y = 0.3;
+    const spray = new THREE.Mesh(box, lambert(color)); spray.scale.set(0.3, 1.4, 0.3); spray.position.y = 0.7;
+    const cap = new THREE.Mesh(box, lambert(0xffffff)); cap.scale.set(0.45, 0.2, 0.45); cap.position.y = 1.45;
+    head.add(spray, cap); g.add(base, head); g.userData.head = head; g.userData.spray = true; return g;
+  }
+  rabbit() {
+    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+    const b = new THREE.Mesh(box, lambert(0xfffdf6)); b.scale.set(0.7, 0.5, 0.45); b.position.y = 0.3; b.castShadow = true;
+    const h = new THREE.Mesh(box, lambert(0xfffdf6)); h.scale.set(0.35, 0.35, 0.35); h.position.set(0.4, 0.6, 0);
+    const e1 = new THREE.Mesh(box, lambert(0xffb8dc)); e1.scale.set(0.08, 0.35, 0.1); e1.position.set(0.38, 0.92, 0.1);
+    const e2 = e1.clone(); e2.position.z = -0.1;
+    body.add(b, h, e1, e2); g.userData.body = body; return g;
+  }
+  fish() {
+    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+    const b = new THREE.Mesh(box, lambert(0xffd23a)); b.scale.set(0.7, 0.35, 0.25); b.position.y = 0.2;
+    const tail = new THREE.Mesh(box, lambert(0xff8fc7)); tail.scale.set(0.25, 0.35, 0.1); tail.position.set(-0.45, 0.2, 0);
+    body.add(b, tail); g.userData.body = body; return g;
   }
 
   tree() {
@@ -110,9 +250,13 @@ export class World {
   }
 
   setBooths(stations) {
-    disposeGroup(this.booths); this.scene.remove(this.booths); this.booths = new THREE.Group(); this.scene.add(this.booths);
-    this.boothList = stations.map(st => {
-      const g = new THREE.Group(); g.position.set(st.x, 0, PATH_Z - 3.6);
+    disposeGroup(this.booths); this.park.remove(this.booths); this.booths = new THREE.Group(); this.park.add(this.booths);
+    this.boothList = stations.map((st, i) => {
+      const s = this.spotS[i]; st = { ...st, s };
+      if (st.id === 'platform') return st; // the platform is built into the park
+      const p = this.pathPoint(s), n = this.normalAt(s);
+      const side = n.z < 0 ? 1 : -1; // put the booth on the far side of the path, so it faces the camera
+      const g = new THREE.Group(); g.position.set(p.x + n.x * 4.2 * side, 0, p.z + n.z * 4.2 * side);
       const base = new THREE.Mesh(box, lambert(0xfffdf6)); base.scale.set(4.4, 0.3, 3.2); base.position.y = 0.15; base.receiveShadow = true;
       const roof = new THREE.Mesh(box, lambert(st.color)); roof.scale.set(4.8, 0.5, 3.6); roof.position.y = 3.2; roof.castShadow = true;
       const p1 = new THREE.Mesh(box, lambert(0xffffff)); p1.scale.set(0.3, 2.9, 0.3); p1.position.set(-2, 1.6, 1.3);
@@ -157,12 +301,38 @@ export class World {
     const b = Math.max(0, Math.min(beat, len - 0.001));
     // Car follows the rail: forward = time, up = pitch.
     const p = pointAt(song, b), t = tangentAt(song, b);
-    this.car.position.copy(p).add(new THREE.Vector3(0, 0.15, 0));
-    this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), t);
+    if (this.carAt !== null && this.carAt !== undefined && this.liftPath) {
+      // Before a ride the car waits on the lift (carAt 0 = platform, 1 = top of the lift).
+      const a = this.liftPath(this.carAt), c = this.liftPath(Math.min(1, this.carAt + 0.02));
+      this.car.position.copy(a).add(new THREE.Vector3(0, 0.15, 0));
+      const dir = c.sub(a); this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.lengthSq() > 1e-8 ? dir.normalize() : new THREE.Vector3(1, 0, 0));
+    } else {
+      this.car.position.copy(p).add(new THREE.Vector3(0, 0.15, 0));
+      this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), t);
+    }
 
     // Trees sway with the beat: one lean per beat, so faster music = faster sway.
-    const amp = this.reducedMotion ? 0.03 : 0.09;
-    for (const tr of this.trees) tr.userData.pivot.rotation.z = amp * Math.sin(Math.PI * beat);
+    // Wind: the sway follows the beat, and how far it leans follows Loud & Soft.
+    const amp = this.reducedMotion ? 0.02 : 0.045;
+    for (const tr of this.trees) tr.userData.pivot.rotation.z = amp * (tr.userData.level || 2) * Math.sin(Math.PI * beat);
+    // Loud bars: rabbits hop (fish jump) once per beat.
+    for (const cr of this.critters) cr.userData.body.position.y = this.reducedMotion ? 0 : Math.abs(Math.sin(Math.PI * beat)) * 0.6;
+    // Water: crests bob with the beat; sails fill while a long note is sounding.
+    if (this.env === 'water') {
+      for (const wv of this.waves.children) wv.position.y = 0.05 + (this.reducedMotion ? 0 : 0.12 * Math.sin(Math.PI * (beat + wv.userData.phase * 2)));
+      const longNote = song.melody.some(n => n.dur >= 2 && beat >= n.start && beat < n.start + n.dur);
+      for (const tr of this.trees) if (tr.userData.sail) { const s = tr.userData.sail; s.scale.z += ((longNote ? 0.6 : 0.08) - s.scale.z) * Math.min(1, dt * 6); }
+    }
+    // Beat station lamps: each one lights when its clap sounds.
+    for (const l of this.coaster.userData.lamps || []) {
+      const on = beat >= l.beat && beat < l.beat + 0.35;
+      l.mat.emissive.setHex(on ? 0xffc21a : 0x000000);
+    }
+    // Chords: the haze low in the sky follows the chord now playing. Bright chords warm it, gentle (minor) ones cool it.
+    const ch = CHORDS[song.chords?.[Math.floor(b / BEATS_PER_BAR)]];
+    const hazeTarget = new THREE.Color(!ch || this.mode === 'hub' ? PALETTE.haze : ch.mood === 'bright' ? 0xffc98a : 0x9fb4ff);
+    const before = this.haze.getHex(); this.haze.lerp(hazeTarget, this.reducedMotion ? 1 : Math.min(1, dt * 2.5));
+    if (this.haze.getHex() !== before) this.sky.paint(this.haze);
     // Flowers open while their note sounds.
     for (const f of this.flowers) {
       const n = f.userData.note, on = beat >= n.start && beat < n.start + n.dur;
@@ -171,24 +341,45 @@ export class World {
       h.scale.setScalar(h.scale.x + (target - h.scale.x) * k);
     }
 
-    // Walker + guide in the park.
+    // Walker + guide in the park, on the winding path.
     if (this.walker) {
-      if (this.walkTarget !== null) {
-        const d = this.walkTarget - this.walkX, step = Math.sign(d) * Math.min(Math.abs(d), dt * 7);
-        this.walkX += step; if (Math.abs(d) < 0.01) this.walkTarget = null;
-        this.walker.rotation.y = d > 0 ? Math.PI / 2 : d < 0 ? -Math.PI / 2 : 0;
-        const swing = this.reducedMotion ? 0 : Math.sin(performance.now() / 110) * 0.5 * Math.min(1, Math.abs(d));
-        this.walker.userData.armL.rotation.x = swing; this.walker.userData.armR.rotation.x = -swing;
-      } else { this.walker.rotation.y = 0; this.walker.userData.armL.rotation.x = 0; this.walker.userData.armR.rotation.x = 0; }
-      this.walker.position.x = this.walkX;
+      const u = this.walker.userData;
+      let moving = 0;
+      if (this.boarding) {
+        // Up the steps, across the platform, into the car.
+        const bd = this.boarding; bd.t = Math.min(1, bd.t + dt / (this.reducedMotion ? 0.6 : 2.2));
+        const seat = this.car.position.clone(), stepTop = new THREE.Vector3(-4.5, LIFT.y, 3.2);
+        const pos = bd.t < 0.55 ? bd.from.clone().lerp(stepTop, bd.t / 0.55) : stepTop.clone().lerp(seat, (bd.t - 0.55) / 0.45);
+        if (bd.t < 0.55) pos.y = LIFT.y * Math.min(1, Math.max(0, (bd.t / 0.55 - 0.3) / 0.7));
+        const dir = pos.clone().sub(this.walker.position); if (dir.lengthSq() > 1e-6) this.walker.rotation.y = Math.atan2(dir.x, dir.z);
+        this.walker.position.copy(pos); moving = 1;
+        if (bd.t >= 1) { this.boarding = null; this.seated = true; bd.done && bd.done(); }
+      } else {
+        if (this.walkTarget !== null) {
+          const d = this.walkTarget - this.walkS, step = Math.sign(d) * Math.min(Math.abs(d), dt * 7);
+          this.walkS += step; if (Math.abs(d) < 0.01) this.walkTarget = null;
+          moving = Math.min(1, Math.abs(d));
+          const ahead = this.pathPoint(this.walkS + Math.sign(d) * 0.5), here = this.pathPoint(this.walkS);
+          this.walker.rotation.y = Math.atan2(ahead.x - here.x, ahead.z - here.z);
+        } else if (this.mode === 'hub') { this.walker.rotation.y += (0 - this.walker.rotation.y) * Math.min(1, dt * 6); }
+        this.walker.position.copy(this.pathPoint(this.walkS)).setY(0);
+      }
+      const swing = this.reducedMotion ? 0 : Math.sin(performance.now() / 110) * 0.5 * moving;
+      u.armL.rotation.x = swing; u.armR.rotation.x = -swing;
     }
     const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.12;
-    this.guide.position.set(this.walkX + 1.6, 1.9 + bob, PATH_Z + 0.6);
+    {
+      // The guide floats a little ahead of you on the path.
+      const gp = this.pathPoint(Math.min(this.pathLen, this.walkS + 2.2)), n = this.normalAt(this.walkS + 2.2);
+      this.guide.position.set(gp.x + n.x * 0.6, 1.9 + bob, gp.z + n.z * 0.6);
+      if (this.boarding || this.mode !== 'hub') this.guide.position.set(-2.5, LIFT.y + 1.9 + bob, 3.4);
+    }
     const park = this.mode === 'hub' || this.mode === 'portrait';
     this.guide.visible = this.mode === 'hub' || !!this.guideDock;
     if (this.guideDock) this.guide.visible = true;
     stepGuide(this.guide, dt, this.reducedMotion);
-    this.booths.visible = park; if (this.walker) this.walker.visible = park; if (this.pathMesh) this.pathMesh.visible = park;
+    this.park.visible = park; if (this.walker) this.walker.visible = park && !this.seated;
+    if (this.rider) this.rider.visible = !park || !!this.seated;
     if (this.mode === 'portrait' && this.walker && !this.reducedMotion) this.walker.rotation.y = Math.sin(performance.now() / 1400) * 0.5;
 
     this.updateCamera(dt, b, len, opts);
@@ -223,9 +414,10 @@ export class World {
   updateCamera(dt, b, len, opts) {
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
     if (this.mode === 'portrait' && this.walker) {
-      pos.set(this.walkX + 0.6, 2.2, PATH_Z + 5.5); look.set(this.walkX + 0.6, 1.1, PATH_Z);
+      const w = this.walker.position; pos.set(w.x + 0.6, 2.2, w.z + 5.5); look.set(w.x + 0.6, 1.1, w.z);
     } else if (this.mode === 'hub') {
-      pos.set(this.walkX + 2, 8.5, PATH_Z + 15); look.set(this.walkX + 2, 2.5, PATH_Z - 6);
+      const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding ? this.walker.position.y : 0) : this.pathPoint(this.walkS);
+      pos.set(w.x + 2, 9 + w.y, w.z + 15); look.set(w.x + 2, 2.5 + w.y, w.z - 6);
     } else if (this.mode === 'side') {
       const dist = 42, halfW = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * dist * this.camera.aspect;
       const span = len * BEAT_LEN;
@@ -250,9 +442,14 @@ export class World {
 // Vertical sky gradient, cobalt at the top fading to light sky with a pink haze low down.
 function skyTexture() {
   const c = document.createElement('canvas'); c.width = 4; c.height = 256;
-  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
+  const g = c.getContext('2d');
   const hex = n => '#' + n.toString(16).padStart(6, '0');
-  grad.addColorStop(0, hex(PALETTE.skyTop)); grad.addColorStop(0.55, hex(PALETTE.skyLow)); grad.addColorStop(1, hex(PALETTE.haze));
-  g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const paint = haze => {
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, hex(PALETTE.skyTop)); grad.addColorStop(0.55, hex(PALETTE.skyLow)); grad.addColorStop(1, '#' + haze.getHexString());
+    g.fillStyle = grad; g.fillRect(0, 0, 4, 256); t.needsUpdate = true;
+  };
+  paint(new THREE.Color(PALETTE.haze));
+  return { texture: t, paint };
 }

@@ -3,7 +3,7 @@ import { World } from './world.js';
 import { engine } from './audio.js';
 import { renderGrid, beatLabel, lengthWords } from './grid.js';
 import { AVATAR_OPTIONS } from './avatar.js';
-import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE } from './config.js';
+import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE, DYNAMICS, CHORDS, CHORD_IDS } from './config.js';
 import { Conversation } from './dialogue.js';
 import { heightAt } from './track.js';
 import * as S from './song.js';
@@ -15,13 +15,19 @@ let P = store.load();
 let screen = 'start', station = null, undoStack = [], future = [], entrySnapshot = null;
 let rideCtx = null, pendingRemix = null, focusKey = null, selectedNote = null, scrubbing = false;
 let triedTempos = new Set();
+let focusSel = null, chordBar = 0;
 
 const STATIONS = [
-  { id: 'pitch', num: 1, name: 'High & Low', x: 6, color: '#E4505D', ach: 'station-pitch' },
-  { id: 'length', num: 2, name: 'Long & Short', x: 22, color: '#F08A2C', ach: 'station-length' },
-  { id: 'tempo', num: 3, name: 'Fast & Slow', x: 38, color: '#4B78DB', ach: 'station-tempo' },
-  { id: 'platform', num: 4, name: 'Platform', x: 56, color: '#2FA37A' },
+  { id: 'pitch', num: 1, name: 'High & Low', color: '#E4505D', ach: 'station-pitch' },
+  { id: 'length', num: 2, name: 'Long & Short', color: '#F08A2C', ach: 'station-length' },
+  { id: 'tempo', num: 3, name: 'Fast & Slow', color: '#4B78DB', ach: 'station-tempo' },
+  { id: 'dynamics', num: 4, name: 'Loud & Soft', color: '#B05CC8', ach: 'station-dynamics' },
+  { id: 'beat', num: 5, name: 'Beat', color: '#1B91F8', ach: 'station-beat' },
+  { id: 'chords', num: 6, name: 'Chords', color: '#2FA37A', ach: 'station-chords' },
+  { id: 'platform', num: 7, name: 'Platform', color: '#1B1540' },
 ];
+// Where each station sits along the winding path (distance walked, in world units).
+const spot = st => world.spotS[st.num - 1];
 const isDone = id => !!P.stations[id]?.done;
 const isOpen = st => st.num === 1 || isDone(STATIONS[st.num - 2].id);
 const stationById = id => STATIONS.find(s => s.id === id);
@@ -119,7 +125,8 @@ function renderSetup() {
     $('setup-title').textContent = 'Choose where your coaster runs';
     body.innerHTML = `<div class="big-choice" role="radiogroup" aria-label="Environment">${Object.entries(ENVIRONMENTS).map(([id, e]) => `
       <label class="choice"><input type="radio" name="env" value="${id}" ${P.env === id ? 'checked' : ''} ${e.available ? '' : 'disabled'}>
-      <span>${esc(e.label)}<small>${id === 'meadow' ? 'Flowers open with your notes and trees sway with the beat.' : id === 'water' ? 'Coming in the next update.' : 'Unlock by finishing three coasters (coming soon).'}</small></span></label>`).join('')}</div>`;
+      <span>${esc(e.label)}<small>${id === 'meadow' ? 'Flowers open with your notes and trees sway with the beat.' : id === 'water' ? 'Buoys spray with your notes and boats rock with the beat.' : 'Unlock by finishing three coasters (coming soon).'}</small></span></label>`).join('')}</div>`;
+    body.querySelectorAll('input[name=env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); }));
   } else {
     $('setup-title').textContent = 'How do you want to start?';
     const remix = pendingRemix ? `<label class="choice"><input type="radio" name="start" value="remix" checked><span>Remix “${esc(pendingRemix.song.title || 'Untitled')}”<small>Start from the coaster you just rode${pendingRemix.author?.n ? ' by ' + esc(pendingRemix.author.n) : ''}.</small></span></label>` : '';
@@ -135,6 +142,7 @@ $('setup-next').addEventListener('click', () => {
   const choice = document.querySelector('input[name=start]:checked')?.value || 'scratch';
   P.song = choice === 'demo' ? S.demoSong() : choice === 'remix' ? S.cloneSong(pendingRemix.song) : S.emptySong();
   if (choice === 'remix') P.song.remixOf = pendingRemix.author?.n || 'a friend';
+  P.song.env = P.env === 'water' ? 'water' : 'meadow';
   pendingRemix = null; P.created = true; P.stations = {}; P.welcomed = false; save();
   award('first-ticket'); goHub();
 });
@@ -144,7 +152,7 @@ const hubTalk = new Conversation({ text: $('bubble-text'), actions: $('bubble-ac
 let lastNear = undefined;
 
 function goHub() {
-  engine.stop(); station = null;
+  engine.stop(); station = null; world.carAt = 0;
   world.setLook(P.look); refreshWorldSong();
   world.setBooths(STATIONS.map(st => ({ ...st, short: st.name, open: isOpen(st), done: isDone(st.id) })));
   world.mode = 'hub'; show('hub'); renderNav();
@@ -152,7 +160,7 @@ function goHub() {
   setTimeout(() => hubTalk.focusFirst(), 50);
 }
 function nearestStation() {
-  let best = null; for (const st of STATIONS) { const d = Math.abs(world.walkX - st.x); if (d < 3 && (!best || d < best.d)) best = { st, d }; }
+  let best = null; for (const st of STATIONS) { const d = Math.abs(world.walkS - spot(st)); if (d < 3 && (!best || d < best.d)) best = { st, d }; }
   return best?.st || null;
 }
 const nextStation = () => STATIONS.find(s => !isDone(s.id) && isOpen(s)) || STATIONS.at(-1);
@@ -165,33 +173,63 @@ function hubTick(force) {
     return hubTalk.start([
       { say: `Hi ${riderName()}! I'm your guide. I'm a cube, but I change shape to show you how music works.`, next: 'Hi!' },
       { say: 'See the coaster behind us? It is your song. Every station changes one part of the music, and the track changes with it.', next: 'Got it' },
-      { say: `Let's start at ${nextStation().name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(nextStation().x) }] },
+      { say: `Let's start at ${nextStation().name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(spot(nextStation())) }] },
     ]);
   }
-  if (st && isOpen(st)) {
+  if (st && isOpen(st) && st.id === 'platform') {
+    hubTalk.start([{ say: hubLine(st), shape: 'ticket', actions: [{ label: 'Board the coaster', primary: true, run: boardCoaster }] }]);
+    announce('You are at the platform. Press E or Enter to board your coaster.');
+  } else if (st && isOpen(st)) {
     hubTalk.start([{ say: hubLine(st), actions: [{ label: `Enter ${st.name}`, primary: true, run: () => openStation(st.id) }, ...(isDone(st.id) ? [{ label: 'Next stop', run: () => walkBy(1) }] : [])] }]);
     announce(`You are at ${st.name}. Press E or Enter to go in.`);
   } else if (st) {
-    hubTalk.start([{ say: `${st.name} opens after you finish ${STATIONS[st.num - 2].name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(nextStation().x) }] }]);
+    hubTalk.start([{ say: `${st.name} opens after you finish ${STATIONS[st.num - 2].name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(spot(nextStation())) }] }]);
   } else {
     const n = nextStation();
-    hubTalk.start([{ say: `Next up: ${n.name}.`, actions: [{ label: `Walk to ${n.name}`, primary: true, run: () => walkTo(n.x) }] }]);
+    hubTalk.start([{ say: `Next up: ${n.name}.`, actions: [{ label: `Walk to ${n.name}`, primary: true, run: () => walkTo(spot(n)) }] }]);
   }
 }
 function hubLine(st) {
+  if (st.id === 'platform' && isDone(st.id)) return 'Your coaster is ready for another ride. Climb aboard whenever you like.';
   if (isDone(st.id)) return `${st.name} is done. You can go back in and change things any time.`;
   return {
     pitch: 'This is High & Low. Here you choose how high or low each note is, and the track follows.',
     length: 'Long & Short is next door. Here notes get longer or shorter, and so do the rails.',
     tempo: 'Fast & Slow decides how quickly the beats go by. Watch the car change speed.',
-    platform: 'The Platform! Name your song, ride it from start to finish, and share it.',
+    dynamics: 'Loud & Soft sets how strongly each bar is played. The louder it gets, the busier the park becomes.',
+    beat: 'Beat adds a steady clap under your melody. Watch the lamps by the track light up on every clap.',
+    chords: 'Chords stacks notes under your melody, bar by bar. They paint the sleepers and change the colour of the sky.',
+    platform: 'Your coaster is waiting at the platform. Climb aboard and ride your whole song. You can name it and share it after.',
   }[st.id];
 }
-function walkTo(x) { world.walkTarget = x; hubTalk.start([{ say: 'Off we go!' }]); }
+// You can walk as far as the furthest station that is open.
+const maxWalk = () => Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
+function walkTo(s) { world.walkTarget = Math.min(s, maxWalk()); hubTalk.start([{ say: 'Off we go!' }]); }
 function walkBy(dir) {
-  const xs = STATIONS.map(s => s.x), cur = world.walkTarget ?? world.walkX;
-  const target = dir > 0 ? xs.find(x => x > cur + 0.5) : [...xs].reverse().find(x => x < cur - 0.5);
+  const ss = STATIONS.map(spot), cur = world.walkTarget ?? world.walkS;
+  const target = dir > 0 ? ss.find(s => s > cur + 0.5) : [...ss].reverse().find(s => s < cur - 0.5);
   if (target !== undefined) walkTo(target);
+}
+function enterStop(st) { if (st.id === 'platform') boardCoaster(); else openStation(st.id); }
+
+// ---------- the platform: walk up, sit down, ride ----------
+function boardCoaster() {
+  if (world.boarding || world.seated) return;
+  hubTalk.start([{ say: 'All aboard! Hold on tight.', shape: 'happy' }]);
+  refreshWorldSong(); world.carAt = 0;
+  world.board(() => {
+    // The car climbs the lift hill, then the ride begins at the first note.
+    const t0 = performance.now(), dur = P.settings.reducedMotion ? 1 : 1600;
+    const climb = () => {
+      const k = Math.min(1, (performance.now() - t0) / dur); world.carAt = k;
+      if (k < 1) return requestAnimationFrame(climb);
+      world.carAt = null; startRide(P.song, { share: false });
+    };
+    climb();
+  });
+}
+function backToPark() {
+  engine.stop(); world.seated = false; world.carAt = 0; world.walkS = spot(STATIONS.at(-1)); goHub();
 }
 $('walk-next').addEventListener('click', () => walkBy(1));
 $('walk-prev').addEventListener('click', () => walkBy(-1));
@@ -204,13 +242,13 @@ document.addEventListener('keydown', e => {
   if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) { held.add(e.code); e.preventDefault(); return; }
   const onButton = e.target.closest('button, a');
   if (e.code === 'KeyE' || ((e.code === 'Enter' || e.code === 'NumpadEnter') && !onButton)) {
-    const st = nearestStation(); if (st && isOpen(st)) { e.preventDefault(); openStation(st.id); }
+    const st = nearestStation(); if (st && isOpen(st)) { e.preventDefault(); enterStop(st); }
   }
 });
 document.addEventListener('keyup', e => {
   if (!held.delete(e.code) || screen !== 'hub' || held.size) return;
-  const near = STATIONS.find(st => Math.abs(st.x - world.walkX) < 5);
-  if (near) world.walkTarget = near.x;
+  const near = STATIONS.find(st => Math.abs(spot(st) - world.walkS) < 5 && isOpen(st));
+  if (near) world.walkTarget = spot(near);
 });
 
 function renderNav() {
@@ -223,7 +261,11 @@ function renderNav() {
     b.innerHTML = `<span class="node" aria-hidden="true">${isDone(st.id) ? '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : st.num}</span><span class="route-name">${esc(st.name)}</span>`;
     b.setAttribute('aria-label', `Station ${st.num}, ${st.name}${isDone(st.id) ? ', finished' : visited ? ', visited' : isOpen(st) ? ', not visited yet' : ', locked'}`);
     if (here) b.setAttribute('aria-current', 'step');
-    b.addEventListener('click', () => { if (screen === 'station') openStation(st.id); else walkTo(st.x); });
+    b.addEventListener('click', () => {
+      if (screen === 'station' && st.id !== 'platform') return openStation(st.id);
+      if (screen === 'station') { world.walkS = spot(stationById(station)); goHub(); }
+      walkTo(spot(st));
+    });
     li.append(b); list.append(li);
   }
 }
@@ -269,6 +311,35 @@ const SCRIPTS = {
       wait: (t, d) => t === 'bpm' && d.bpm <= 80 && 'Slower and calmer. The ride takes longer, but not one rail moved.' },
     freeStep('Your turn. Use the slider, or tap Tap the beat in time with your own pulse. Then press Finish station.'),
   ],
+  dynamics: () => [
+    { say: 'This is Loud & Soft. Each bar can be played softly, at a medium level, or loudly. The car is parked until you change something.', shape: 'slow', next: 'Show me' },
+    { say: 'Loudness does not change the track. It changes the park around it: soft bars are open and calm, loud bars are crowded and windy.', shape: 'cube', next: 'OK' },
+    { say: 'Set any bar to Loud.', shape: 'fast', highlight: '#dyn-bars',
+      wait: (t, d) => t === 'dyn' && (d.level === 3 || d.preset) && `Listen: that bar is louder, and look at the ${P.song.env === 'water' ? 'boats and fish' : 'trees and rabbits'} that showed up beside it.` },
+    { say: 'Now set a bar to Soft.', shape: 'slow', highlight: '#dyn-bars',
+      wait: (t, d) => t === 'dyn' && (d.level === 1 || d.preset) && 'Quieter, and the park goes still and open there.' },
+    { say: 'Try a quick shape: Grow louder starts soft and ends loud. Musicians call that a crescendo.', shape: 'stairs', highlight: '#dyn-presets',
+      wait: (t, d) => t === 'dyn' && d.preset && 'Hear how it builds? The park fills up as the music grows.' },
+    freeStep('Your turn. Shape the loud and soft parts of your song. Tip: a bar with no notes at all gives you a tunnel. Press Finish station when you are happy.'),
+  ],
+  beat: () => [
+    { say: 'This is Beat. A steady clap under your melody helps everyone feel the pulse. The car waits until you add one.', shape: 'cube', next: 'Show me' },
+    { say: 'Each square is one beat, four in every bar. Beat 1 is the strong one, so it is marked in yellow.', shape: 'stairs', highlight: '#clap-bars', next: 'OK' },
+    { say: 'Turn on a clap on any beat.', shape: 'cube', highlight: '#clap-bars',
+      wait: (t, d) => t === 'clap' && (d.on || d.pattern) && 'There is your clap. Its sleeper is tall and yellow now, and the lamp beside it lights up right on the clap.' },
+    { say: 'Now try the pattern Beats 2 and 4. That is the backbeat you hear in a lot of pop music.', shape: 'fast', highlight: '#clap-bars',
+      wait: (t, d) => t === 'clap' && d.pattern === '24' && 'Feel how it swings? The lamps now light on every other beat.' },
+    freeStep('Your turn. Build any clap pattern you like, then press Finish station.'),
+  ],
+  chords: () => [
+    { say: 'This is Chords. A chord is three notes played together. It sits under your melody for a whole bar.', shape: 'stairs', next: 'Show me' },
+    { say: 'The three notes of a chord paint that bar\'s sleepers in their colours. Bright (major) chords warm the sky; gentle (minor) chords cool it.', shape: 'cube', next: 'OK' },
+    { say: 'Bar 1 is picked. Choose C, a bright chord.', shape: 'happy', highlight: '.chord-pal',
+      wait: (t, d) => t === 'chord' && d.id && `That was ${CHORDS[d.id].name}. Its sleepers now carry ${CHORDS[d.id].notes.map(m => noteName(m).replace(/\d/, '')).join(', ')}.` },
+    { say: 'Now pick a gentle chord, like Am, for the next bar. Listen to how the mood changes.', shape: 'slow', highlight: '.chord-pal',
+      wait: (t, d) => t === 'chord' && (d.mood === 'gentle' || d.loop) && 'Softer and a little sad. The sky cools down while that bar plays.' },
+    freeStep('Your turn. Give your bars chords, or try the C, G, Am, F loop. Press Finish station when it sounds right.'),
+  ],
   platform: () => [
     { say: 'Your coaster is ready to board. Give your song a name, or leave it blank.', shape: 'ticket', highlight: '#title', next: 'OK' },
     { say: 'Press Ride my coaster to ride your whole song from the first note to the last.', shape: 'ticket', highlight: '#ride-me',
@@ -278,6 +349,9 @@ const SCRIPTS = {
 };
 
 const GOALS = {
+  dynamics: s => [['Make a soft bar', s.dyn.includes(1)], ['Make a loud bar', s.dyn.includes(3)], ['Make it grow: a bar louder than the one before', s.dyn.some((v, i) => i && v > s.dyn[i - 1])], ['Bonus: a silent bar (tunnel)', s.melody.length > 0 && S.silentBars(s).some(Boolean)]],
+  beat: s => [['Add at least 4 claps', s.claps.length >= 4], ['Clap on a strong beat (beat 1)', s.claps.some(b => b % 4 === 0)], ['Try the backbeat: beats 2 and 4', s.claps.some(b => b % 4 === 1) && s.claps.some(b => b % 4 === 3)]],
+  chords: s => [['Give 4 bars a chord', s.chords.filter(Boolean).length >= 4], ['Use a bright chord', s.chords.some(c => CHORDS[c]?.mood === 'bright')], ['Use a gentle chord', s.chords.some(c => CHORDS[c]?.mood === 'gentle')]],
   pitch: s => [['Place at least 4 notes', s.melody.length >= 4], ['Use at least 3 different notes', new Set(s.melody.map(n => n.midi)).size >= 3], ['Bonus: use all five of C, D, E, G and A', usesAllFive(s)]],
   length: s => [['Make a short note (half a beat)', s.melody.some(n => n.dur <= 0.5)], ['Make a long note (two beats or more)', s.melody.some(n => n.dur >= 2)], ['Leave a rest', hasRest(s)]],
   tempo: () => [['Try a slow tempo (80 or below)', [...triedTempos].some(t => t <= 80)], ['Try a fast tempo (130 or above)', [...triedTempos].some(t => t >= 130)]],
@@ -292,7 +366,7 @@ function fitCol() {
   return Math.max(28, Math.floor(avail / (Math.min(P.song.bars, 8) * 4)));
 }
 function openStation(id) {
-  station = id; selectedNote = null; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song);
+  station = id; selectedNote = null; world.carAt = null; world.seated = false; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song);
   if (id === 'tempo') triedTempos = new Set([P.song.bpm]);
   const st = stationById(id);
   show('station'); renderNav();
@@ -381,6 +455,70 @@ function renderStation() {
       else announce(`Keep tapping: ${taps.length} of 3.`);
     });
   }
+  if (id === 'dynamics') {
+    body.innerHTML = `<p class="small">Choose how strongly each bar is played. Soft bars leave the park open and calm. Loud bars fill it with ${song.env === 'water' ? 'boats and jumping fish' : 'trees and hopping rabbits'}, and the wind gets stronger. A bar with no notes at all runs through a tunnel.</p>
+      <div class="toolbar" id="dyn-presets" role="group" aria-label="Quick shapes">
+        <button class="btn ghost small-btn" data-preset="grow">Grow louder</button><button class="btn ghost small-btn" data-preset="fade">Fade away</button>
+        <button class="btn ghost small-btn" data-preset="wave">Soft, then loud, then soft</button><button class="btn ghost small-btn" data-preset="even">All medium</button></div>
+      <div class="bar-strip" id="dyn-bars">${song.dyn.map((lv, bar) => `<fieldset class="bar-card"><legend>Bar ${bar + 1}</legend>
+        <div class="meter" aria-hidden="true"><i style="height:${lv * 33}%"></i></div>
+        ${[1, 2, 3].map(v => `<label class="mini-choice"><input type="radio" name="dyn-${bar}" value="${v}" ${lv === v ? 'checked' : ''}><span>${DYNAMICS[v].name}</span></label>`).join('')}</fieldset>`).join('')}</div>`;
+    body.querySelectorAll('#dyn-bars input').forEach(r => r.addEventListener('change', () => {
+      const bar = +r.name.split('-')[1], v = +r.value;
+      focusSel = `input[name="dyn-${bar}"][value="${v}"]`;
+      change(() => { song.dyn[bar] = v; }, `Bar ${bar + 1} is now ${DYNAMICS[v].name.toLowerCase()}.`);
+      dock.emit('dyn', { bar, level: v });
+    }));
+    body.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+      const n = song.bars, shape = { grow: i => 1 + Math.floor(i * 3 / n), fade: i => 3 - Math.floor(i * 3 / n), wave: i => (i < n / 4 || i >= n * 3 / 4) ? 1 : 3, even: () => 2 }[b.dataset.preset];
+      change(() => { song.dyn = song.dyn.map((_, i) => shape(i)); }, `${b.textContent}.`); dock.emit('dyn', { preset: b.dataset.preset });
+    }));
+  }
+  if (id === 'beat') {
+    const on = new Set(song.claps);
+    body.innerHTML = `<p class="small">Each square is one beat. Turn a clap on and its sleeper becomes tall and yellow, with a lamp beside the track that lights when you hear it. Beat 1 of every bar is the strong beat.</p>
+      <div class="toolbar" role="group" aria-label="Clap patterns">
+        <button class="btn ghost small-btn" data-pat="all">Every beat</button><button class="btn ghost small-btn" data-pat="13">Beats 1 and 3</button>
+        <button class="btn ghost small-btn" data-pat="24">Beats 2 and 4</button><button class="btn ghost small-btn" data-pat="none">No claps</button></div>
+      <div class="bar-strip" id="clap-bars">${Array.from({ length: song.bars }, (_, bar) => `<div class="bar-card" role="group" aria-label="Bar ${bar + 1}"><span class="bar-name" aria-hidden="true">Bar ${bar + 1}</span>
+        <div class="beats">${[0, 1, 2, 3].map(k => { const b = bar * 4 + k; return `<button class="beat-btn ${k === 0 ? 'strong' : ''}" data-beat="${b}" aria-pressed="${on.has(b)}" aria-label="Bar ${bar + 1}, beat ${k + 1}${k === 0 ? ', strong beat' : ''}">${k + 1}</button>`; }).join('')}</div></div>`).join('')}</div>`;
+    body.querySelectorAll('[data-beat]').forEach(btn => btn.addEventListener('click', () => {
+      const b = +btn.dataset.beat, was = on.has(b);
+      focusSel = `[data-beat="${b}"]`;
+      change(() => { song.claps = was ? song.claps.filter(x => x !== b) : [...song.claps, b].sort((x, y) => x - y); }, `Clap ${was ? 'off' : 'on'}: bar ${Math.floor(b / 4) + 1}, beat ${b % 4 + 1}.`);
+      if (!was) engine.loadClap().then(() => engine.playClap(0, b % 4 ? 0.5 : 0.75));
+      dock.emit('clap', { beat: b, on: !was });
+    }));
+    body.querySelectorAll('[data-pat]').forEach(btn => btn.addEventListener('click', () => {
+      const keep = { all: () => true, 13: k => k % 2 === 0, 24: k => k % 2 === 1, none: () => false }[btn.dataset.pat];
+      change(() => { song.claps = Array.from({ length: S.totalBeats(song) }, (_, b) => b).filter(b => keep(b % 4)); }, `${btn.textContent}.`);
+      engine.loadClap(); dock.emit('clap', { pattern: btn.dataset.pat });
+    }));
+  }
+  if (id === 'chords') {
+    const sel = Math.min(chordBar, song.bars - 1);
+    const dots = notes => notes.map(m => `<i style="background:${pitchStyle(m).color}" title="${noteName(m).replace(/\d/, '')}"></i>`).join('');
+    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Its notes paint that bar's sleepers, and the sky turns warm for bright chords and cool for gentle ones.</p>
+      <div class="bar-strip chord-bars" role="group" aria-label="Bars">${song.chords.map((c, bar) => `<button class="chord-bar ${bar === sel ? 'sel' : ''}" data-cbar="${bar}" aria-pressed="${bar === sel}">
+        <span class="bar-name">Bar ${bar + 1}</span><b>${c ? esc(c) : 'None'}</b><span class="dots" aria-hidden="true">${c ? dots(CHORDS[c].notes) : ''}</span></button>`).join('')}</div>
+      <h3 id="chord-pick-label">Chord for bar ${sel + 1}</h3>
+      <div class="chord-pal" role="group" aria-labelledby="chord-pick-label">${CHORD_IDS.map(cid => `<button class="chord-btn" data-chord="${cid}" aria-pressed="${song.chords[sel] === cid}">
+        <b>${cid}</b><span>${CHORDS[cid].name}, ${CHORDS[cid].mood}</span><span class="dots" aria-hidden="true">${dots(CHORDS[cid].notes)}</span></button>`).join('')}
+        <button class="chord-btn" data-chord="" aria-pressed="${!song.chords[sel]}"><b>None</b><span>No chord</span></button></div>
+      <div class="toolbar" style="margin-top:12px"><button class="btn ghost small-btn" id="chord-loop">Use the loop C, G, Am, F</button><button class="btn ghost small-btn" id="chord-clear">Clear all chords</button></div>`;
+    body.querySelectorAll('[data-cbar]').forEach(b => b.addEventListener('click', () => { chordBar = +b.dataset.cbar; focusSel = `[data-cbar="${chordBar}"]`; renderStation(); engine.seek(chordBar * 4); }));
+    body.querySelectorAll('[data-chord]').forEach(b => b.addEventListener('click', () => {
+      const cid = b.dataset.chord, bar = sel;
+      change(() => { song.chords[bar] = cid; }, cid ? `Bar ${bar + 1}: ${CHORDS[cid].name}. Its sleepers now show ${CHORDS[cid].notes.map(m => noteName(m).replace(/\d/, '')).join(', ')}.` : `Bar ${bar + 1}: no chord.`);
+      if (cid) { engine.loadInstrument('piano').then(() => CHORDS[cid].notes.forEach(mm => engine.playNote(mm, 1.2, 0, 'piano', 0.4))); engine.seek(bar * 4); }
+      if (cid && CHORDS[cid].mood === 'gentle') award('into-the-blue');
+      if (bar < song.bars - 1 && cid) chordBar = bar + 1;
+      focusSel = `[data-chord="${cid}"]`; renderStation(); dock.emit('chord', { bar, id: cid, mood: cid ? CHORDS[cid].mood : '' });
+    }));
+    $('chord-loop').addEventListener('click', () => { change(() => { song.chords = song.chords.map((_, i) => ['C', 'G', 'Am', 'F'][i % 4]); }, 'Chords set to C, G, A minor, F, repeating.'); award('into-the-blue'); dock.emit('chord', { loop: true }); });
+    $('chord-clear').addEventListener('click', () => change(() => { song.chords = song.chords.map(() => ''); }, 'All chords cleared.'));
+  }
+  if (focusSel) { body.querySelector(focusSel)?.focus(); focusSel = null; }
   if (id === 'platform') {
     body.innerHTML = `<label class="field" for="title">Song name (optional)</label>
       <input id="title" class="text-input" maxlength="30" value="${esc(song.title)}" placeholder="Untitled" style="max-width:520px">
@@ -428,38 +566,41 @@ document.addEventListener('keydown', e => {
 });
 
 function change(fn, msg) {
-  undoStack.push(JSON.stringify(P.song.melody.map(n => ({ ...n }))) + '|' + P.song.bars); future = [];
+  undoStack.push(snap()); future = [];
   fn(); afterChange(msg);
 }
 let waitForEdit = false;
 function startOnEdit() { if (!waitForEdit) return; waitForEdit = false; if (!engine.playing) { engine.play(); syncPlayBtn(); } }
 function afterChange(msg) {
   save(); refreshWorldSong(); engine.setSong(P.song); startOnEdit();
+  if (P.song.melody.length && S.silentBars(P.song).some(Boolean)) award('silent-tunnel');
   if (selectedNote && !P.song.melody.includes(selectedNote)) selectedNote = null;
   if (msg) announce(msg);
   renderStation();
 }
-function restore(state) { const [mel, bars] = state.split('|'); P.song.melody = JSON.parse(mel); P.song.bars = +bars; selectedNote = null; }
-$('st-undo').addEventListener('click', () => { if (!undoStack.length) return; future.push(JSON.stringify(P.song.melody) + '|' + P.song.bars); restore(undoStack.pop()); afterChange('Undone.'); });
-$('st-redo').addEventListener('click', () => { if (!future.length) return; undoStack.push(JSON.stringify(P.song.melody) + '|' + P.song.bars); restore(future.pop()); afterChange('Redone.'); });
+// Undo keeps every layer a station can change.
+const snap = () => JSON.stringify({ m: P.song.melody, b: P.song.bars, d: P.song.dyn, k: P.song.claps, c: P.song.chords, t: P.song.bpm });
+function restore(state) { const s = JSON.parse(state); engine.retime(); Object.assign(P.song, { melody: s.m, bars: s.b, dyn: s.d, claps: s.k, chords: s.c, bpm: s.t }); selectedNote = null; }
+$('st-undo').addEventListener('click', () => { if (!undoStack.length) return; future.push(snap()); restore(undoStack.pop()); afterChange('Undone.'); });
+$('st-redo').addEventListener('click', () => { if (!future.length) return; undoStack.push(snap()); restore(future.pop()); afterChange('Redone.'); });
 $('st-reset').addEventListener('click', () => dialog('Reset this station?', '<p>Your song goes back to how it was when you came into this station.</p>', [
   { label: 'Cancel' },
-  { label: 'Reset', primary: true, run: () => { undoStack.push(JSON.stringify(P.song.melody) + '|' + P.song.bars); engine.retime(); P.song = S.cloneSong(entrySnapshot); selectedNote = null; afterChange('Station reset.'); } },
+  { label: 'Reset', primary: true, run: () => { undoStack.push(snap()); engine.retime(); P.song = S.cloneSong(entrySnapshot); selectedNote = null; afterChange('Station reset.'); } },
 ]));
 function updateUndo() { $('st-undo').disabled = !undoStack.length; $('st-redo').disabled = !future.length; }
 function updateGoals() {
   if (!station) return;
   $('station-goals').innerHTML = GOALS[station](P.song).map(([t, ok]) => `<li class="${ok ? 'met' : ''}">${esc(t)}<span class="visually-hidden">${ok ? ', done' : ', not yet'}</span></li>`).join('');
 }
-function leaveStation() { const st = stationById(station); world.walkX = st.x; goHub(); }
+function leaveStation() { const st = stationById(station); world.walkS = spot(st); goHub(); }
 $('st-leave').addEventListener('click', leaveStation);
 $('st-finish').addEventListener('click', () => {
   const st = stationById(station);
   P.stations[station] = { ...(P.stations[station] || {}), done: true }; save();
   if (st.ach) award(st.ach);
   const next = STATIONS[st.num];
-  world.walkX = st.x; goHub();
-  if (next) { walkTo(next.x); hubTalk.start([{ say: `Great work on ${st.name}! ${next.name} is open now. Follow me.` }]); }
+  world.walkS = spot(st); goHub();
+  if (next) { walkTo(spot(next)); hubTalk.start([{ say: `Great work on ${st.name}! ${next.name} is open now. Follow me.` }]); }
 });
 
 // coaster preview controls
@@ -515,7 +656,7 @@ $('ride-pause').addEventListener('click', () => { if (engine.playing) engine.pau
 $('ride-restart').addEventListener('click', () => { engine.stop(); engine.play(0); $('ride-pause').textContent = 'Pause'; $('ride-pause').disabled = false; $('ride-play').hidden = true; $('ride-sign').hidden = true; });
 $('ride-view').addEventListener('click', () => { world.mode = world.mode === 'ride' ? 'side' : 'ride'; syncRideView(); });
 function syncRideView() { $('ride-view').textContent = world.mode === 'ride' ? 'Side view' : 'Ride view'; }
-$('ride-exit').addEventListener('click', () => { engine.stop(); if (rideCtx.share) buildYourOwn(); else openStation('platform'); });
+$('ride-exit').addEventListener('click', () => { engine.stop(); if (rideCtx.share) buildYourOwn(); else backToPark(); });
 
 // A picture of the song: the track profile drawn from the notes, plus four readings.
 function songPicture(song) {
@@ -545,12 +686,18 @@ function songPicture(song) {
 function endRide() {
   $('ride-pause').textContent = 'Pause'; $('ride-pause').disabled = true;
   if (rideCtx.share) return buildYourOwn();
-  P.stations.platform = { ...(P.stations.platform || {}), rode: true }; save(); award('first-ride');
-  dialog('That was your song!', songPicture(P.song) + '<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode.</p>', [
+  P.stations.platform = { ...(P.stations.platform || {}), rode: true, done: true }; save(); award('first-ride');
+  // After the ride: name it, share it, keep it.
+  dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode.</p>
+    <label class="field" for="song-title">Name your song (optional)</label>
+    <input id="song-title" class="text-input" maxlength="30" value="${esc(P.song.title)}" placeholder="Untitled">
+    <div id="dlg-share"></div>`, [
     { label: 'Ride again', run: () => { $('ride-pause').disabled = false; engine.play(0); } },
-    { label: 'Back to the platform', run: () => openStation('platform') },
-    { label: 'Share coaster', primary: true, keepOpen: true, run: (btn) => { let box = $('dlg-share'); if (!box) { box = document.createElement('div'); box.id = 'dlg-share'; $('dlg-body').append(box); } makeShare(box); btn.disabled = true; btn.textContent = 'Link ready'; } },
+    { label: 'Back to the park', run: backToPark },
+    { label: 'Save to My coasters', keepOpen: true, run: (btn) => { keepCoaster(); btn.disabled = true; btn.textContent = 'Saved'; } },
+    { label: 'Share coaster', primary: true, keepOpen: true, run: (btn) => { makeShare($('dlg-share')); btn.textContent = 'Link ready'; btn.disabled = true; } },
   ]);
+  $('song-title').addEventListener('input', e => { P.song.title = store.cleanText(e.target.value, 30); save(); });
 }
 function buildYourOwn() {
   const { song, author } = rideCtx;
@@ -574,6 +721,11 @@ const BADGE_ICON = {
   'station-pitch': '<rect x="8" y="38" width="14" height="16" fill="#E4505D" stroke="#1B1540" stroke-width="3"/><rect x="25" y="26" width="14" height="28" fill="#E4505D" stroke="#1B1540" stroke-width="3"/><rect x="42" y="12" width="14" height="42" fill="#E4505D" stroke="#1B1540" stroke-width="3"/>',
   'station-length': '<rect x="6" y="18" width="52" height="12" rx="4" fill="#F08A2C" stroke="#1B1540" stroke-width="3"/><rect x="6" y="36" width="18" height="12" rx="4" fill="#F08A2C" stroke="#1B1540" stroke-width="3"/>',
   'station-tempo': '<path d="M20 54L28 10h8l8 44z" fill="#4B78DB" stroke="#1B1540" stroke-width="3"/><path d="M32 42l12-20" stroke="#1B1540" stroke-width="3"/>',
+  'station-dynamics': '<rect x="8" y="40" width="10" height="14" fill="#B05CC8" stroke="#1B1540" stroke-width="3"/><rect x="27" y="28" width="10" height="26" fill="#B05CC8" stroke="#1B1540" stroke-width="3"/><rect x="46" y="12" width="10" height="42" fill="#B05CC8" stroke="#1B1540" stroke-width="3"/>',
+  'station-beat': [0, 1, 2, 3].map(i => `<rect x="${6 + i * 14}" y="${i % 2 ? 30 : 18}" width="10" height="${i % 2 ? 20 : 32}" fill="${i % 2 ? '#FFFDF6' : '#FFD23A'}" stroke="#1B1540" stroke-width="3"/>`).join(''),
+  'station-chords': ['#E4505D', '#E8B923', '#2FA37A'].map((c, i) => `<rect x="12" y="${12 + i * 14}" width="40" height="11" rx="3" fill="${c}" stroke="#1B1540" stroke-width="3"/>`).join(''),
+  'silent-tunnel': '<path d="M8 54V30a24 24 0 0 1 48 0v24h-12V32a12 12 0 0 0-24 0v22z" fill="#8C7FC0" stroke="#1B1540" stroke-width="3"/>',
+  'into-the-blue': '<circle cx="32" cy="32" r="20" fill="#9FB4FF" stroke="#1B1540" stroke-width="3"/><path d="M22 36q10 8 20 0" fill="none" stroke="#1B1540" stroke-width="3"/>',
   'all-five': ['#E4505D', '#F08A2C', '#E8B923', '#2FA37A', '#4B78DB'].map((c, i) => `<rect x="${6 + i * 11}" y="${18 + (i % 2) * 10}" width="9" height="22" fill="${c}" stroke="#1B1540" stroke-width="2"/>`).join(''),
   'first-ride': '<path d="M4 46c10 0 10-26 22-26s12 26 34 26" fill="none" stroke="#1B1540" stroke-width="4"/><rect x="20" y="10" width="16" height="10" rx="2" fill="#1F63F2" stroke="#1B1540" stroke-width="3"/>',
   'first-share': '<circle cx="16" cy="32" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><circle cx="48" cy="16" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><circle cx="48" cy="48" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><path d="M22 29l20-10M22 35l20 10" stroke="#1B1540" stroke-width="3"/>',
@@ -652,7 +804,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (screen === 'hub') {
     const dir = (held.has('ArrowRight') || held.has('KeyD') ? 1 : 0) - (held.has('ArrowLeft') || held.has('KeyA') ? 1 : 0);
-    if (dir) world.walkTarget = Math.max(-6, Math.min(62, world.walkX + dir * 2));
+    if (dir && !world.boarding && !world.seated) world.walkTarget = Math.max(0, Math.min(maxWalk(), world.walkS + dir * 2));
     hubTick(false);
   }
   const beat = (screen === 'station' || screen === 'ride') ? engine.beat() : 0;
@@ -671,7 +823,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__tuneland = { world, engine, get profile() { return P; } }; // for automated tests
+window.__tuneland = { world, engine, openStation, get profile() { return P; } }; // for automated tests
 
 // Refit the note grid when the window changes size.
 let refitTimer;

@@ -1,5 +1,5 @@
 // Music engine: sampled instruments + a beat clock. The audio clock is the single source of time.
-import { INSTRUMENTS } from './config.js';
+import { INSTRUMENTS, DYNAMICS, CHORDS, BEATS_PER_BAR } from './config.js';
 import { totalBeats } from './song.js';
 
 export class Engine {
@@ -57,9 +57,9 @@ export class Engine {
     const voice = { src, g }; this.voices.add(voice);
     src.onended = () => { this.voices.delete(voice); g.disconnect(); };
   }
-  playClap(when = 0) {
+  playClap(when = 0, gain = 0.6) {
     if (!this.clap) return;
-    const s = this.ctx.createBufferSource(); s.buffer = this.clap; const g = this.ctx.createGain(); g.gain.value = 0.6;
+    const s = this.ctx.createBufferSource(); s.buffer = this.clap; const g = this.ctx.createGain(); g.gain.value = gain;
     s.connect(g); g.connect(this.master); s.start(Math.max(when, this.ctx.currentTime));
   }
 
@@ -81,6 +81,8 @@ export class Engine {
 
   async play(fromBeat = null) {
     await this.unlock(); await this.loadInstrument(this.song.instrument);
+    if (this.song.chords?.some(Boolean)) await this.loadInstrument('piano');
+    if (this.song.claps?.length) await this.loadClap();
     if (fromBeat !== null) this.anchorBeat = fromBeat;
     this.anchorTime = this.ctx.currentTime + 0.05; this.scheduledUntil = this.anchorBeat; this.playing = true;
     clearInterval(this.timer); this.timer = setInterval(() => this.schedule(), 25); this.schedule();
@@ -105,10 +107,23 @@ export class Engine {
     while (this.scheduledUntil < horizon) {
       const from = this.scheduledUntil, to = Math.min(horizon, Math.floor(from / len + 1) * len);
       const lap = Math.floor(from / len) * len;
+      const at = s => this.anchorTime + (s - this.anchorBeat) * spb;
+      const level = beat => DYNAMICS[song.dyn?.[Math.floor(beat / BEATS_PER_BAR)] || 2].gain;
       for (const n of song.melody) {
         const s = lap + n.start;
-        if (s >= from && s < to) this.playNote(n.midi, n.dur * spb * 0.97, this.anchorTime + (s - this.anchorBeat) * spb, song.instrument);
+        if (s >= from && s < to) this.playNote(n.midi, n.dur * spb * 0.97, at(s), song.instrument, 0.95 * level(n.start));
       }
+      // Beat layer: claps, a little stronger on the first beat of each bar.
+      for (const k of song.claps || []) {
+        const s = lap + k;
+        if (s >= from && s < to) this.playClap(at(s), (k % BEATS_PER_BAR === 0 ? 0.75 : 0.5) * Math.max(0.6, level(k)));
+      }
+      // Chords: held under the melody for the whole bar.
+      (song.chords || []).forEach((id, bar) => {
+        const ch = CHORDS[id]; if (!ch) return;
+        const s = lap + bar * BEATS_PER_BAR;
+        if (s >= from && s < to) for (const midi of ch.notes) this.playNote(midi, BEATS_PER_BAR * spb * 0.98, at(s), 'piano', 0.26 * level(bar * BEATS_PER_BAR));
+      });
       this.scheduledUntil = to;
       if (!this.loop && to >= len) {
         const endIn = (len - this.rawBeat()) * spb;

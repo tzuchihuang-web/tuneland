@@ -1,8 +1,8 @@
 // Song data model: the only source of truth for the coaster.
-import { SCALE, TEMPO, BEATS_PER_BAR } from './config.js';
+import { SCALE, TEMPO, BEATS_PER_BAR, CHORDS } from './config.js';
 
 export function emptySong() {
-  return { v: 1, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [] };
+  return { v: 2, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill('') };
 }
 
 // Original demo melody "Meadow Steps". Notes are {start, dur, midi} in beats.
@@ -72,8 +72,23 @@ export function setLength(song, note, beats) {
 
 export function removeNote(song, note) { song.melody = song.melody.filter(n => n !== note); }
 
+// Loud & Soft, Beat and Chords keep one entry per bar (or per beat) in step with the song length.
+export function fitLayers(song) {
+  const fit = (arr, fill) => Array.from({ length: song.bars }, (_, i) => (arr && arr[i] !== undefined ? arr[i] : fill));
+  song.dyn = fit(song.dyn, 2).map(v => [1, 2, 3].includes(+v) ? +v : 2);
+  song.chords = fit(song.chords, '').map(c => (CHORDS[c] ? c : ''));
+  song.claps = [...new Set((song.claps || []).map(Number).filter(b => Number.isInteger(b) && b >= 0 && b < totalBeats(song)))].sort((a, b) => a - b);
+  return song;
+}
+// A bar is silent when no melody note sounds anywhere in it: the coaster goes through a tunnel there.
+export function silentBars(song) {
+  return Array.from({ length: song.bars }, (_, bar) => !song.melody.some(n => n.start < (bar + 1) * BEATS_PER_BAR && n.start + n.dur > bar * BEATS_PER_BAR));
+}
+export const barOf = beat => Math.floor(beat / BEATS_PER_BAR);
+
 export function setBars(song, bars) {
   song.bars = bars;
+  fitLayers(song);
   const max = totalBeats(song);
   song.melody = song.melody.filter(n => n.start < max).map(n => ({ ...n, dur: Math.min(n.dur, max - n.start) }));
 }
@@ -83,7 +98,7 @@ export function clampSong(raw) {
   s.bars = s.bars === 16 ? 16 : 8;
   s.bpm = Math.round(Math.min(TEMPO.max, Math.max(TEMPO.min, Number(s.bpm) || TEMPO.default)));
   s.instrument = ['piano', 'xylophone'].includes(s.instrument) ? s.instrument : 'piano';
-  s.env = 'meadow';
+  s.env = s.env === 'water' ? 'water' : 'meadow';
   s.title = String(s.title || '').slice(0, 40);
   const max = s.bars * BEATS_PER_BAR;
   s.melody = (Array.isArray(s.melody) ? s.melody : [])
@@ -95,7 +110,7 @@ export function clampSong(raw) {
   const out = [];
   for (const n of s.melody) { const prev = out.at(-1); if (prev && prev.start + prev.dur > n.start) prev.dur = n.start - prev.start; if (!prev || prev.dur > 0) out.push(n); }
   s.melody = out.filter(n => n.dur > 0);
-  return s;
+  return fitLayers(s);
 }
 
 export const cloneSong = s => JSON.parse(JSON.stringify(s));
@@ -105,12 +120,14 @@ export function encodeSong(song, author) {
   const data = {
     t: song.title, b: song.bars, p: song.bpm, i: song.instrument, e: song.env,
     m: song.melody.map(n => [n.start * 2, n.dur * 2, n.midi]), a: author || null,
+    d: song.dyn.join(''), k: song.claps, c: song.chords.join('.'),
   };
   return toBase64Url(JSON.stringify(data));
 }
 export function decodeSong(text) {
   const d = JSON.parse(fromBase64Url(text));
-  const song = clampSong({ title: d.t, bars: d.b, bpm: d.p, instrument: d.i, env: d.e, melody: (d.m || []).map(([s, l, m]) => ({ start: s / 2, dur: l / 2, midi: m })) });
+  const song = clampSong({ title: d.t, bars: d.b, bpm: d.p, instrument: d.i, env: d.e, melody: (d.m || []).map(([s, l, m]) => ({ start: s / 2, dur: l / 2, midi: m })),
+    dyn: d.d ? String(d.d).split('').map(Number) : undefined, claps: d.k || [], chords: d.c ? String(d.c).split('.') : undefined });
   return { song, author: d.a || null };
 }
 

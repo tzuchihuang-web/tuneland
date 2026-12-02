@@ -239,3 +239,35 @@ body.reduced-motion * { transition: none !important; animation: none !important;
 
 /* Headings get focus only so screen readers land on them; no ring needed. */
 h2[tabindex="-1"]:focus { outline: none; box-shadow: none; }
+
+/* Loud & Soft, Beat and Chords: one card per bar */
+.bar-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+.bar-card { margin: 0; border: 1.5px solid var(--line); border-radius: 12px; background: var(--cream); padding: 8px 10px 10px; display: grid; gap: 6px; align-content: start; }
+.bar-card legend, .bar-name { font-family: var(--mono); font-weight: 600; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); padding: 0 4px; }
+.meter { height: 34px; display: flex; align-items: flex-end; border-bottom: 1.5px solid var(--ink); }
+.meter i { display: block; width: 100%; background: #B05CC8; border-radius: 4px 4px 0 0; transition: height .2s; }
+.mini-choice { position: relative; display: block; }
+.mini-choice input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.mini-choice span { display: block; min-height: 30px; padding: 4px 10px; border: 1.5px solid var(--ink); border-radius: 999px; font-size: .82rem; font-weight: 600; text-align: center; background: #fff; }
+.mini-choice input:checked + span { background: var(--ink); color: var(--cream); }
+.mini-choice input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 5px var(--star); }
+.beats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.beat-btn { min-height: 40px; min-width: 24px; border: 1.5px solid var(--ink); border-radius: 8px; background: #fff; font-family: var(--mono); font-weight: 600; cursor: pointer; }
+.beat-btn.strong { border-width: 2.5px; }
+.beat-btn[aria-pressed="true"] { background: var(--star); box-shadow: 2px 2px 0 var(--ink); }
+.chord-bars { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.chord-bar { display: grid; gap: 2px; justify-items: start; text-align: left; border: 1.5px solid var(--line); border-radius: 12px; background: var(--cream); padding: 8px 10px; cursor: pointer; min-height: 72px; }
+.chord-bar b { font-size: 1.05rem; }
+.chord-bar.sel { border-color: var(--ink); box-shadow: 3px 3px 0 var(--cyan); }
+.dots { display: flex; gap: 3px; }
+.dots i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--ink); display: block; }
+.chord-pal { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.chord-btn { display: grid; gap: 2px; justify-items: start; text-align: left; border: 1.5px solid var(--ink); border-radius: 12px; background: #fff; padding: 8px 12px; cursor: pointer; box-shadow: var(--print); }
+.chord-btn b { font-size: 1.1rem; }
+.chord-btn span { font-size: .78rem; color: var(--ink-2); }
+.chord-btn[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+.chord-btn[aria-pressed="true"] span { color: var(--cream); }
+
+/* Route map with seven stops: narrower stops, and a second row on medium screens */
+.route-item { width: 80px; }
+@media (max-width: 1180px) { .route { top: 56px; } .route-item:not(.here) .route-name { visibility: hidden; } .route-item { width: 64px; } }
