@@ -1,0 +1,59 @@
+// Player profile, progress and saved coasters.
+// v1 keeps everything in the browser; the same interface will be backed by Supabase once keys are set.
+import { clampSong, emptySong, toBase64Url, fromBase64Url } from './song.js';
+import { defaultLook } from './avatar.js';
+
+const KEY = 'tuneland.v1';
+
+export const ACHIEVEMENTS = [
+  { id: 'first-ticket', name: 'First Ticket', how: 'Finish setting up your rider.', reward: 'Badge' },
+  { id: 'station-pitch', name: 'High & Low Explorer', how: 'Finish the High & Low station.', reward: 'Badge' },
+  { id: 'station-length', name: 'Long & Short Explorer', how: 'Finish the Long & Short station.', reward: 'Badge' },
+  { id: 'station-tempo', name: 'Fast & Slow Explorer', how: 'Finish the Fast & Slow station.', reward: 'Badge' },
+  { id: 'all-five', name: 'All Five', how: 'Use all five notes C, D, E, G and A in one melody.', reward: 'Note crown hat' },
+  { id: 'first-ride', name: 'First Ride', how: 'Ride your own coaster from start to finish.', reward: 'Headphones' },
+  { id: 'first-share', name: 'First Share', how: 'Create a share link for your coaster.', reward: 'Badge' },
+];
+
+function riderCode() { return 'Rider-' + String(Math.floor(1000 + Math.random() * 9000)); }
+
+export function freshProfile() {
+  return {
+    id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()),
+    name: '', code: riderCode(), look: defaultLook(), env: 'meadow', created: false,
+    song: emptySong(), stations: {}, achievements: [], coasters: [],
+    settings: { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, muted: false },
+  };
+}
+
+export function load() {
+  try {
+    const raw = localStorage.getItem(KEY); if (!raw) return freshProfile();
+    const p = { ...freshProfile(), ...JSON.parse(raw) };
+    p.song = clampSong(p.song); return p;
+  } catch { return freshProfile(); }
+}
+export function save(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage full or blocked */ } }
+
+export const displayName = p => (p.name || '').trim() || p.code;
+
+export function unlock(p, id) {
+  if (p.achievements.includes(id)) return null;
+  p.achievements.push(id); save(p);
+  return ACHIEVEMENTS.find(a => a.id === id);
+}
+
+export function saveCode(p) { return 'TL1.' + toBase64Url(JSON.stringify(p)); }
+export function restoreCode(text) {
+  const t = text.trim(); if (!t.startsWith('TL1.')) throw new Error('That does not look like a Tuneland save code.');
+  const p = { ...freshProfile(), ...JSON.parse(fromBase64Url(t.slice(4))) }; p.song = clampSong(p.song); return p;
+}
+
+// Very small word filter for names and titles shown on share pages.
+const BLOCK = ['fuck', 'shit', 'bitch', 'cunt', 'nigg', 'fag', 'slut', 'whore', 'dick', 'pussy', 'rape'];
+export function cleanText(s, max = 30) {
+  let t = String(s || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const low = t.toLowerCase();
+  if (BLOCK.some(w => low.includes(w))) t = '';
+  return t;
+}

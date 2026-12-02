@@ -1,0 +1,9 @@
+{
+  "name": "tuneland",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 4173 --directory public",
+    "check": "for f in public/js/*.js; do node --check $f || exit 1; done"
+  }
+}
