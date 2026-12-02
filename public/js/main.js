@@ -61,7 +61,7 @@ function dialog(title, html, actions) {
   const box = $('dlg-actions'); box.innerHTML = '';
   for (const a of actions) {
     const b = document.createElement('button'); b.className = 'btn ' + (a.primary ? 'primary' : 'ghost'); b.textContent = a.label;
-    b.addEventListener('click', () => { d.close(); a.run && a.run(); }); box.append(b);
+    b.addEventListener('click', () => { if (!a.keepOpen) d.close(); a.run && a.run(b); }); box.append(b);
   }
   if (!d.open) d.showModal();
   $('dlg-title').focus();
@@ -225,7 +225,7 @@ function renderNav() {
 }
 
 // ---------- the guide's shapes ----------
-const cube = (x, y, w, h, c = '#FFC845') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${c}" stroke="#1B1540" stroke-width="3"/>`;
+const cube = (x, y, w, h, c = '#FFD23A') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${c}" stroke="#1B1540" stroke-width="2.5"/>`;
 const face = (x, y, s = 1, mood = 'calm') => `<rect x="${x - 9 * s}" y="${y - 5 * s}" width="${5 * s}" height="${7 * s}" fill="#1B1540"/><rect x="${x + 4 * s}" y="${y - 5 * s}" width="${5 * s}" height="${7 * s}" fill="#1B1540"/>` +
   (mood === 'happy' ? `<path d="M${x - 7 * s} ${y + 6 * s} Q${x} ${y + 13 * s} ${x + 7 * s} ${y + 6 * s}" stroke="#c1585a" stroke-width="${3 * s}" fill="none" stroke-linecap="round"/>` : `<rect x="${x - 6 * s}" y="${y + 7 * s}" width="${12 * s}" height="${3 * s}" fill="#c1585a"/>`);
 const SHAPES = {
@@ -246,18 +246,18 @@ const freeStep = (say) => ({ say, shape: 'happy' });
 
 const SCRIPTS = {
   pitch: () => [
-    { say: 'Welcome to High & Low! Here you decide how high or low each note is.', shape: 'stairs', next: 'Show me' },
+    { say: 'Welcome to High & Low. Here you decide how high or low each note is. The car stays parked at the start until you make your first change.', shape: 'stairs', next: 'Show me' },
     { say: 'In the grid, each column is one beat, so left to right is time. Each row is a note: the higher the row, the higher the note.', shape: 'stairs', highlight: '#grid', next: 'OK' },
     { say: 'Try it: pick any empty square to place a note.', shape: 'cube', highlight: '#grid',
       wait: (t, d) => t === 'note' && d.result !== 'removed' && `You heard ${noteName(d.midi)}. Look at the coaster: the track moves to that height exactly when the note plays.` },
     { say: 'Now place a note right after it, in a higher row.', shape: 'stairs',
-      wait: (t, d) => t === 'note' && d.result !== 'removed' && (d.prev && d.midi > d.prev ? 'Up we go! A higher note makes the track climb. A lower one makes it dip.' : 'That works too. Higher than the note before means a climb, lower means a dip.') },
+      wait: (t, d) => t === 'note' && d.result !== 'removed' && (d.prev && d.midi > d.prev ? 'A higher note makes the track climb. A lower one makes it dip.' : 'That works too. Higher than the note before means a climb, lower means a dip.') },
     { say: 'Changed your mind? Pick a square that already has a note to take it away.', shape: 'cube',
       wait: (t, d) => t === 'note' && d.result === 'removed' && 'Gone. Where there is no note, the track simply stays level.' },
     freeStep('Your turn. Write a melody with at least 4 notes and 3 different heights. Press Finish station when it sounds right to you.'),
   ],
   length: () => [
-    { say: 'This is Long & Short. Every note can last a different amount of time.', shape: 'long', next: 'Tell me more' },
+    { say: 'This is Long & Short. Every note can last a different amount of time. The car waits until you change a note.', shape: 'long', next: 'Tell me more' },
     { say: 'Here the car always moves at the same speed. So a long note becomes a long flat rail, and a short note becomes a short one.', shape: 'long', next: 'OK' },
     { say: 'First, pick a note in the grid to select it.', shape: 'cube', highlight: '#grid',
       wait: t => t === 'select' && 'Selected. It has a yellow glow in the grid.' },
@@ -271,15 +271,15 @@ const SCRIPTS = {
   ],
   tempo: () => [
     { say: 'This is Fast & Slow. Tempo is how quickly the beats go by, counted in beats per minute.', shape: 'fast', next: 'OK' },
-    { say: 'Watch the coaster while you change it. Only the speed changes. The track keeps exactly the same shape.', shape: 'cube', next: 'Let me try' },
+    { say: 'The car is parked for now. Once you change the tempo it starts, and only its speed changes. The track keeps exactly the same shape.', shape: 'cube', next: 'Let me try' },
     { say: 'Press Run to speed up.', shape: 'fast', highlight: '#tempo-presets',
-      wait: (t, d) => t === 'bpm' && d.bpm >= 130 && 'Whoosh! The car races and the trees sway faster, one sway per beat. Same hills, same rails.' },
+      wait: (t, d) => t === 'bpm' && d.bpm >= 130 && 'The car speeds up and the trees sway faster, one sway per beat. The hills and rails stay exactly where they were.' },
     { say: 'Now press Stroll.', shape: 'slow', highlight: '#tempo-presets',
-      wait: (t, d) => t === 'bpm' && d.bpm <= 80 && 'Nice and calm. The ride takes longer, but not one rail moved.' },
+      wait: (t, d) => t === 'bpm' && d.bpm <= 80 && 'Slower and calmer. The ride takes longer, but not one rail moved.' },
     freeStep('Your turn. Use the slider, or tap Tap the beat in time with your own pulse. Then press Finish station.'),
   ],
   platform: () => [
-    { say: 'Your coaster is ready to board! You can give your song a name, or leave it blank.', shape: 'ticket', highlight: '#title', next: 'OK' },
+    { say: 'Your coaster is ready to board. Give your song a name, or leave it blank.', shape: 'ticket', highlight: '#title', next: 'OK' },
     { say: 'Press Ride my coaster to ride your whole song from the first note to the last.', shape: 'ticket', highlight: '#ride-me',
       wait: t => t === 'ride' && true },
     freeStep('Want friends to ride it? Get a share link. They can ride it, then build their own.'),
@@ -305,7 +305,8 @@ function openStation(id) {
   ['st-undo', 'st-redo', 'st-reset'].forEach(b => { $(b).hidden = id === 'platform'; });
   world.mode = P.settings.reducedMotion ? 'side' : (world.stationView || 'side'); syncViewBtn();
   refreshWorldSong(); engine.setSong(P.song); engine.loop = true; engine.onEnd = null;
-  engine.play(0);
+  // The car waits at the start until the player changes something, then it starts running.
+  engine.stop(); engine.seek(0); waitForEdit = id !== 'platform'; syncPlayBtn();
   renderStation();
   const seen = P.stations[id]?.toured;
   dock.start(seen ? [freeStep(`Welcome back to ${st.name}. Change anything you like. Press Hear the tips again for the walkthrough.`)] : SCRIPTS[id]());
@@ -392,7 +393,7 @@ function renderStation() {
       <div id="share-box"></div>`;
     $('title').addEventListener('input', e => { song.title = store.cleanText(e.target.value, 30); save(); updateGoals(); });
     $('ride-me').addEventListener('click', () => { dock.emit('ride'); startRide(P.song, { share: false }); });
-    $('share-me').addEventListener('click', makeShare);
+    $('share-me').addEventListener('click', () => makeShare());
     $('keep-me').addEventListener('click', keepCoaster);
   }
   updateGoals(); updateUndo();
@@ -405,7 +406,7 @@ function trendWord(song, beat) {
 function tempoInfo(song) { return `At ${song.bpm} BPM each beat lasts ${(60 / song.bpm).toFixed(2)} seconds, and the whole ride lasts ${Math.round(S.durationSeconds(song))} seconds. The track shape is unchanged.`; }
 function setBpm(v, commit) {
   v = Math.max(TEMPO.min, Math.min(TEMPO.max, v));
-  engine.retime(); P.song.bpm = v; triedTempos.add(v);
+  engine.retime(); P.song.bpm = v; triedTempos.add(v); startOnEdit();
   $('tempo').value = v; $('tempo').setAttribute('aria-valuetext', `${v} beats per minute`);
   $('tempo-read').textContent = `${v} BPM`; $('tempo-info').textContent = tempoInfo(P.song);
   if (commit) { save(); announce(`${v} beats per minute.`); $('scene-desc').textContent = describeSong(P.song); dock.emit('bpm', { bpm: v }); }
@@ -434,8 +435,10 @@ function change(fn, msg) {
   undoStack.push(JSON.stringify(P.song.melody.map(n => ({ ...n }))) + '|' + P.song.bars); future = [];
   fn(); afterChange(msg);
 }
+let waitForEdit = false;
+function startOnEdit() { if (!waitForEdit) return; waitForEdit = false; if (!engine.playing) { engine.play(); syncPlayBtn(); } }
 function afterChange(msg) {
-  save(); refreshWorldSong(); engine.setSong(P.song);
+  save(); refreshWorldSong(); engine.setSong(P.song); startOnEdit();
   if (selectedNote && !P.song.melody.includes(selectedNote)) selectedNote = null;
   if (msg) announce(msg);
   renderStation();
@@ -464,7 +467,7 @@ $('st-finish').addEventListener('click', () => {
 });
 
 // coaster preview controls
-$('cc-play').addEventListener('click', () => { if (engine.playing) engine.pause(); else engine.play(); syncPlayBtn(); });
+$('cc-play').addEventListener('click', () => { waitForEdit = false; if (engine.playing) engine.pause(); else engine.play(); syncPlayBtn(); });
 const scrub = $('cc-scrub');
 scrub.addEventListener('pointerdown', () => { scrubbing = true; });
 scrub.addEventListener('pointerup', () => { scrubbing = false; });
@@ -478,9 +481,9 @@ function syncPlayBtn() { $('cc-play').textContent = engine.playing ? 'Pause' : '
 
 // ---------- sharing ----------
 function shareUrl() { return `${location.origin}${location.pathname}#/ride?c=${S.encodeSong(P.song, { n: riderName() })}`; }
-function makeShare() {
+function makeShare(target = $('share-box')) {
   const url = shareUrl();
-  $('share-box').innerHTML = `<label class="field" for="share-url">Share link</label><input id="share-url" class="text-input" readonly value="${esc(url)}" style="max-width:640px"><div class="row"><button class="btn primary" id="copy-share">Copy link</button></div><p class="small">Anyone with this link can ride your coaster. It shows your name or rider code (${esc(riderName())}).</p>`;
+  target.innerHTML = `<label class="field" for="share-url">Share link</label><input id="share-url" class="text-input" readonly value="${esc(url)}" style="max-width:640px"><div class="row"><button class="btn primary small-btn" id="copy-share">Copy link</button></div><p class="small">Anyone with this link can ride your coaster. It shows your name or rider code (${esc(riderName())}).</p>`;
   $('copy-share').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { $('share-url').select(); toast('Press Ctrl+C or Cmd+C to copy.'); }
   });
@@ -534,7 +537,7 @@ function songPicture(song) {
   const stats = [
     ['Notes', song.melody.length, '<circle cx="9" cy="19" r="5" fill="#1F63F2"/><path d="M14 19V5l9 3" stroke="#1B1540" stroke-width="2.5" fill="none"/>'],
     ['Seconds', Math.round(S.durationSeconds(song)), '<circle cx="14" cy="15" r="10" fill="none" stroke="#1B1540" stroke-width="2.5"/><path d="M14 9v6l4 3" stroke="#1F63F2" stroke-width="2.5" fill="none"/>'],
-    ['Beats per minute', song.bpm, '<path d="M9 25L13 4h2l4 21z" fill="none" stroke="#1B1540" stroke-width="2.5"/><path d="M14 18l7-10" stroke="#1F63F2" stroke-width="2.5"/>'],
+    ['Tempo (BPM)', song.bpm, '<path d="M9 25L13 4h2l4 21z" fill="none" stroke="#1B1540" stroke-width="2.5"/><path d="M14 18l7-10" stroke="#1F63F2" stroke-width="2.5"/>'],
     ['Long notes', song.melody.filter(n => n.dur >= 2).length, '<rect x="3" y="11" width="22" height="7" rx="3" fill="#1F63F2"/><rect x="3" y="21" width="7" height="5" rx="2" fill="#1B1540"/>'],
   ];
   return `<svg class="summary-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Your song as a track: ${esc(describeSong(song))}">
@@ -549,7 +552,8 @@ function endRide() {
   P.stations.platform = { ...(P.stations.platform || {}), rode: true }; save(); award('first-ride');
   dialog('That was your song!', songPicture(P.song) + '<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode.</p>', [
     { label: 'Ride again', run: () => { $('ride-pause').disabled = false; engine.play(0); } },
-    { label: 'Back to the platform', primary: true, run: () => openStation('platform') },
+    { label: 'Back to the platform', run: () => openStation('platform') },
+    { label: 'Share coaster', primary: true, keepOpen: true, run: (btn) => { let box = $('dlg-share'); if (!box) { box = document.createElement('div'); box.id = 'dlg-share'; $('dlg-body').append(box); } makeShare(box); btn.disabled = true; btn.textContent = 'Link ready'; } },
   ]);
 }
 function buildYourOwn() {
@@ -570,7 +574,7 @@ function leaveShare() {
 
 // ---------- badges: their own place ----------
 const BADGE_ICON = {
-  'first-ticket': '<rect x="10" y="18" width="44" height="28" rx="5" fill="#FFC845" stroke="#1B1540" stroke-width="3"/><path d="M20 28h24M20 36h16" stroke="#1B1540" stroke-width="3"/>',
+  'first-ticket': '<rect x="10" y="18" width="44" height="28" rx="5" fill="#FFD23A" stroke="#1B1540" stroke-width="3"/><path d="M20 28h24M20 36h16" stroke="#1B1540" stroke-width="3"/>',
   'station-pitch': '<rect x="8" y="38" width="14" height="16" fill="#E4505D" stroke="#1B1540" stroke-width="3"/><rect x="25" y="26" width="14" height="28" fill="#E4505D" stroke="#1B1540" stroke-width="3"/><rect x="42" y="12" width="14" height="42" fill="#E4505D" stroke="#1B1540" stroke-width="3"/>',
   'station-length': '<rect x="6" y="18" width="52" height="12" rx="4" fill="#F08A2C" stroke="#1B1540" stroke-width="3"/><rect x="6" y="36" width="18" height="12" rx="4" fill="#F08A2C" stroke="#1B1540" stroke-width="3"/>',
   'station-tempo': '<path d="M20 54L28 10h8l8 44z" fill="#4B78DB" stroke="#1B1540" stroke-width="3"/><path d="M32 42l12-20" stroke="#1B1540" stroke-width="3"/>',

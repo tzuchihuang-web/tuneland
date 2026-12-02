@@ -17,7 +17,7 @@ export class World {
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(PALETTE.sky);
+    this.scene.background = skyTexture();
     this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 70, 170);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400);
     this.mode = 'hub'; this.reducedMotion = false; this.song = null; this.beat = 0;
@@ -35,7 +35,7 @@ export class World {
   }
 
   lights() {
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6f9d5a, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 2.0);
     sun.position.set(30, 50, 35); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -100,7 +100,7 @@ export class World {
 
   flower(color) {
     const g = new THREE.Group();
-    const stem = new THREE.Mesh(box, lambert(0x3f8f47)); stem.scale.set(0.12, 0.9, 0.12); stem.position.y = 0.45;
+    const stem = new THREE.Mesh(box, lambert(PALETTE.stem)); stem.scale.set(0.12, 0.9, 0.12); stem.position.y = 0.45;
     const head = new THREE.Group(); head.position.y = 1.0;
     const centre = new THREE.Mesh(box, lambert(0xfff2b0)); centre.scale.setScalar(0.22);
     const petals = [[0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]].map(([x, z]) => {
@@ -113,13 +113,13 @@ export class World {
     disposeGroup(this.booths); this.scene.remove(this.booths); this.booths = new THREE.Group(); this.scene.add(this.booths);
     this.boothList = stations.map(st => {
       const g = new THREE.Group(); g.position.set(st.x, 0, PATH_Z - 3.6);
-      const base = new THREE.Mesh(box, lambert(0xf4ead4)); base.scale.set(4.4, 0.3, 3.2); base.position.y = 0.15; base.receiveShadow = true;
+      const base = new THREE.Mesh(box, lambert(0xfffdf6)); base.scale.set(4.4, 0.3, 3.2); base.position.y = 0.15; base.receiveShadow = true;
       const roof = new THREE.Mesh(box, lambert(st.color)); roof.scale.set(4.8, 0.5, 3.6); roof.position.y = 3.2; roof.castShadow = true;
       const p1 = new THREE.Mesh(box, lambert(0xffffff)); p1.scale.set(0.3, 2.9, 0.3); p1.position.set(-2, 1.6, 1.3);
       const p2 = p1.clone(); p2.position.x = 2;
       const sign = this.textSprite(st.short, st.color); sign.position.set(0, 4.4, 0.6);
       g.add(base, roof, p1, p2, sign);
-      if (!st.open) { const gate = new THREE.Mesh(box, lambert(0x9a9a9a)); gate.scale.set(4, 0.25, 0.25); gate.position.set(0, 1.1, 1.5); g.add(gate); }
+      if (!st.open) { const gate = new THREE.Mesh(box, lambert(0x3a3270)); gate.scale.set(4, 0.25, 0.25); gate.position.set(0, 1.1, 1.5); g.add(gate); }
       if (st.done) { const star = this.textSprite('✓ Done', '#2FA37A', 0.6); star.position.set(0, 2.2, 1.6); g.add(star); }
       this.booths.add(g); return { ...st, group: g };
     });
@@ -210,4 +210,14 @@ export class World {
     this.camPos.lerp(pos, k); this.camLook.lerp(look, k);
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
   }
+}
+
+// Vertical sky gradient, cobalt at the top fading to light sky with a pink haze low down.
+function skyTexture() {
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const g = c.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
+  const hex = n => '#' + n.toString(16).padStart(6, '0');
+  grad.addColorStop(0, hex(PALETTE.skyTop)); grad.addColorStop(0.55, hex(PALETTE.skyLow)); grad.addColorStop(1, hex(PALETTE.haze));
+  g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }

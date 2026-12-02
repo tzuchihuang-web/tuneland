@@ -48,9 +48,11 @@ export const ENVIRONMENTS = {
 
 // Palette (editable from the admin page later).
 export const PALETTE = {
-  sky: 0x7ea5fb, skyHorizon: 0xe3ebff, grass: 0x7cc46a, grassDark: 0x5fae55, soil: 0xb98a5e,
-  rail: 0x5b4636, plank: 0xc98d55, sleeper: 0x8a5a3a, pillar: 0xe9e2d0, restStrip: 0xb9b2a4,
-  trunk: 0x8a5a3a, leaf: 0x4fae5a, leafLight: 0x77c766, path: 0xe9d8b4, car: 0xffc845,
+  // After mesq.me: cobalt-to-sky gradient with a pink haze at the horizon, mint ground, ink and paper.
+  skyTop: 0x1f63f2, skyLow: 0x72c6ff, haze: 0xffb8dc, sky: 0x4f95f7, skyHorizon: 0xc9d4ff,
+  grass: 0xb7cbff, grassDark: 0xabc1fb, soil: 0x8c7fc0,
+  rail: 0x1b1540, plank: 0xfffdf6, sleeper: 0x3a3270, pillar: 0xf6f6f4, restStrip: 0xc9c4da,
+  trunk: 0x3a3270, leaf: 0x3fb8a0, leafLight: 0x6fd8c2, stem: 0x2e8f7e, path: 0xfff4e8, car: 0xffd23a,
 };
 
 // Accessibility: anything that flashes must stay at or below 3 flashes per second (WCAG 2.3.1).

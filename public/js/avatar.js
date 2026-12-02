@@ -62,7 +62,7 @@ export function buildAvatar(look = defaultLook()) {
 // The guide: a cube with a face that changes shape to explain each idea.
 export function buildGuide() {
   const g = new THREE.Group();
-  const body = cube('#FFC845', 0.9, 0.9, 0.9, 0, 0, 0);
+  const body = cube('#FFD23A', 0.9, 0.9, 0.9, 0, 0, 0);
   g.add(body);
   const eyeL = cube('#1d1d1d', 0.12, 0.16, 0.02, -0.18, 0.1, 0.455), eyeR = cube('#1d1d1d', 0.12, 0.16, 0.02, 0.18, 0.1, 0.455);
   const mouth = cube('#c1585a', 0.26, 0.06, 0.02, 0, -0.16, 0.455);
@@ -71,7 +71,7 @@ export function buildGuide() {
   return g;
 }
 
-export function buildCar(color = '#FFC845') {
+export function buildCar(color = '#FFD23A') {
   const g = new THREE.Group();
   g.add(cube(color, 1.7, 0.5, 1.3, 0, 0.45, 0));
   g.add(cube('#ffffff', 0.2, 0.4, 1.3, 0.75, 0.85, 0));
