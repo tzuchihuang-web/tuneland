@@ -48,7 +48,7 @@ export const ENVIRONMENTS = {
 
 // Palette (editable from the admin page later).
 export const PALETTE = {
-  sky: 0x9fd3f5, skyHorizon: 0xe8f6ff, grass: 0x7cc46a, grassDark: 0x5fae55, soil: 0xb98a5e,
+  sky: 0x7ea5fb, skyHorizon: 0xe3ebff, grass: 0x7cc46a, grassDark: 0x5fae55, soil: 0xb98a5e,
   rail: 0x5b4636, plank: 0xc98d55, sleeper: 0x8a5a3a, pillar: 0xe9e2d0, restStrip: 0xb9b2a4,
   trunk: 0x8a5a3a, leaf: 0x4fae5a, leafLight: 0x77c766, path: 0xe9d8b4, car: 0xffc845,
 };

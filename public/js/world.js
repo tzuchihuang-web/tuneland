@@ -135,6 +135,14 @@ export class World {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t })); s.scale.set(4 * scale, 1 * scale, 1); return s;
   }
 
+  // Where the guide's head is on screen, for the speech bubble.
+  guideScreen() {
+    // Use the guide's resting height (not its bob) so the speech bubble stays still and is easy to click.
+    const v = new THREE.Vector3(this.guide.position.x, 1.9 + 0.8, this.guide.position.z).project(this.camera);
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, visible: v.z < 1 && this.guide.visible };
+  }
+
   // ---- per frame ----
   update(dt, beat, opts = {}) {
     this.beat = beat;
@@ -195,7 +203,7 @@ export class World {
     } else { // ride: third person, behind and above the car
       // Behind and above the car, measured horizontally so steep climbs never drop the camera under the rail.
       const back = pointAt(this.song, Math.max(0, b - 2.5)), ahead = pointAt(this.song, Math.min(len, b + 2));
-      pos.set(this.car.position.x - 7, Math.max(back.y, this.car.position.y) + 4.2, 2.4);
+      pos.set(this.car.position.x - 7, Math.max(back.y, this.car.position.y) + 4.2, 0);
       look.set(ahead.x, (ahead.y + this.car.position.y) / 2 + 1, 0);
     }
     const k = opts.snap || this.reducedMotion ? 1 : Math.min(1, dt * 4);
