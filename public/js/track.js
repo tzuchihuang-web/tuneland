@@ -122,14 +122,14 @@ export function buildTrack(song) {
   // Loud & Soft: a bar where nothing sounds runs through a tunnel.
   // The tunnel is tall and wide enough that the ride camera (behind and above the car) stays inside it,
   // so the rider sees the lit tunnel around them instead of the outside of the roof.
-  const tunnelMat = new THREE.MeshLambertMaterial({ color: 0x8c7fc0 }), tunnelTop = new THREE.MeshLambertMaterial({ color: 0x6fd8c2 });
-  const glowMat = new THREE.MeshLambertMaterial({ color: 0xffe9a8, emissive: 0xffc21a, emissiveIntensity: 0.8 });
-  const rimMat = new THREE.MeshLambertMaterial({ color: 0x1b1540 });
+  const tunnelMat = new THREE.MeshLambertMaterial({ color: 0x5a4f96 }), tunnelTop = new THREE.MeshLambertMaterial({ color: 0x6fd8c2 });
+  const glowMat = new THREE.MeshLambertMaterial({ color: 0xffe9a8, emissive: 0xffc21a, emissiveIntensity: 1 });
+  const rimMat = new THREE.MeshLambertMaterial({ color: 0x1b1540 }); const tunnels = [];
   silentBars(song).forEach((silent, bar) => {
     if (!silent || !song.melody.length) return;
     const b0 = bar * BEATS_PER_BAR, x0 = b0 * BEAT_LEN, w = BEATS_PER_BAR * BEAT_LEN;
     let y = 0; for (let k = -3; k <= BEATS_PER_BAR; k += 0.5) y = Math.max(y, heightAt(song, Math.min(len - 0.01, Math.max(0, b0 + k))));
-    const top = y + 6, half = 2.6;
+    const top = y + 6, half = 2.6; tunnels.push({ x0, x1: x0 + w, top, half });
     const t = new THREE.Group(); t.position.set(x0 + w / 2, 0, 0);
     for (const z of [-half, half]) {
       const wall = new THREE.Mesh(box, tunnelMat); wall.scale.set(w, top, 0.6); wall.position.set(0, top / 2, z); wall.castShadow = true; t.add(wall);
@@ -149,6 +149,8 @@ export function buildTrack(song) {
     }
     group.add(t);
   });
+
+  group.userData.tunnels = tunnels;
 
   // Pillars at every bar line, reaching down to the ground.
   const pillars = instanced(new THREE.MeshLambertMaterial({ color: PALETTE.pillar }), song.bars + 1);

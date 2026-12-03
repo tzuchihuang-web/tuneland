@@ -24,8 +24,8 @@ export class World {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
     this.sky = skyTexture(); this.scene.background = this.sky.texture; this.haze = new THREE.Color(PALETTE.haze);
-    this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 70, 170);
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 400);
+    this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 140, 760);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1400);
     this.mode = 'hub'; this.reducedMotion = false; this.song = null; this.beat = 0;
     this.camPos = new THREE.Vector3(0, 8, 30); this.camLook = new THREE.Vector3(0, 2, 0);
     this.lights(); this.ground();
@@ -44,8 +44,8 @@ export class World {
   }
 
   lights() {
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.5));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.5); this.scene.add(this.hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.0); this.sun = sun; this.light = 1;
     sun.position.set(30, 50, 35); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 40, bottom: -40, near: 1, far: 160 });
@@ -53,34 +53,70 @@ export class World {
   }
 
   ground() {
-    // Checkered voxel meadow: the stage itself, it never moves.
-    const tiles = 70 * 60, inst = new THREE.InstancedMesh(box, lambert(0xffffff), tiles);
-    const m4 = new THREE.Matrix4(), c = new THREE.Color(); let i = 0;
-    for (let x = -30; x < 110; x += 2) for (let z = -60; z < 60; z += 2) {
-      m4.makeScale(2, 1, 2).setPosition(x, -0.5, z); inst.setMatrixAt(i, m4);
-      c.set(((x + z) / 2) % 2 ? PALETTE.grass : PALETTE.grassDark); inst.setColorAt(i++, c);
-    }
-    inst.receiveShadow = true; this.scene.add(inst); this.groundInst = inst;
+    // One endless checkered floor (2-unit squares), so there is no edge anywhere you look.
+    const c = document.createElement('canvas'); c.width = c.height = 2;
+    this.floorCanvas = c; this.floorTex = new THREE.CanvasTexture(c);
+    Object.assign(this.floorTex, { magFilter: THREE.NearestFilter, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
+    const SIZE = 4000; this.floorTex.repeat.set(SIZE / 4, SIZE / 4);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshLambertMaterial({ map: this.floorTex }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(1, 0, 1); floor.receiveShadow = true; this.scene.add(floor);
     // Wave crests, only shown on the water.
     this.waves = new THREE.Group(); this.scene.add(this.waves);
     const crest = lambert(0xf2f7ff);
-    for (let k = 0; k < 90; k++) {
-      const m = new THREE.Mesh(box, crest); const x = -20 + (k * 37) % 130, z = ((k * 53) % 100) - 50;
+    for (let k = 0; k < 260; k++) {
+      const m = new THREE.Mesh(box, crest); const x = -90 + (k * 37) % 260, z = ((k * 53) % 220) - 110;
       if (Math.abs(z) < 4) continue;
-      m.scale.set(1.6, 0.18, 0.5); m.position.set(x, 0.05, z); m.userData.phase = (k % 4) / 4; this.waves.add(m);
+      m.scale.set(1.6, 0.18, 0.5); m.position.set(x, 0.05, z); this.waves.add(m);
     }
+    this.scenery();
     this.env = null; this.applyEnv('meadow');
+  }
+
+  // The world around the park: a ring of mountains on land, islands out at sea. Static, never driven by the music.
+  scenery() {
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const cx = 35, cz = 15;
+    const stack = (x, z, w, h, tiers, cols, snow) => {
+      const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rnd() * Math.PI;
+      let y = 0;
+      for (let t = 0; t < tiers; t++) {
+        const k = 1 - (t / tiers) * 0.86, th = h / tiers * (1 + (rnd() - 0.5) * 0.3);
+        const top = snow && t === tiers - 1;
+        const m = new THREE.Mesh(box, lambert(top ? 0xf6f6f4 : cols[Math.min(cols.length - 1, t)]));
+        m.scale.set(w * k * (0.85 + rnd() * 0.3), th, w * k * (0.85 + rnd() * 0.3)); m.position.set((rnd() - 0.5) * w * 0.08, y + th / 2, (rnd() - 0.5) * w * 0.08);
+        g.add(m); y += th;
+      }
+      return g;
+    };
+    // Land: low rolling hills, then tall mountains, all the way around.
+    this.mountains = new THREE.Group(); this.scene.add(this.mountains);
+    for (let k = 0; k < 40; k++) {
+      const a = (k / 40) * Math.PI * 2 + rnd() * 0.1, r = 470 + rnd() * 120;
+      const h = 45 + rnd() * 45;
+      this.mountains.add(stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 110 + rnd() * 70, h, 7, [0x8e9be6, 0x8995e2, 0x8390de, 0x7d8ad9, 0x7784d4, 0x717ecf, 0x6b78ca], h > 74));
+    }
+    for (let k = 0; k < 30; k++) {
+      const a = (k / 30) * Math.PI * 2 + rnd() * 0.15, r = 300 + rnd() * 60;
+      this.mountains.add(stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 60 + rnd() * 40, 10 + rnd() * 12, 4, [0x9fb7f5, 0x97aff1, 0x8fa7ec, 0x88a0e8], false));
+    }
+    // Water: islands with sandy shores and green tops on the horizon.
+    this.islands = new THREE.Group(); this.scene.add(this.islands);
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2 + rnd() * 0.3, r = 300 + rnd() * 200;
+      const w = 50 + rnd() * 60, h = 10 + rnd() * 22;
+      const isl = stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, w, h, 4, [0xe8d3ae, 0x3fb8a0, 0x37a58f, 0x2e8f7e], false);
+      this.islands.add(isl);
+    }
   }
 
   // Meadow or water: the environment decides which things show the music, never what they show.
   applyEnv(env) {
     if (this.env === env) return; this.env = env;
-    const water = env === 'water', c = new THREE.Color(); let i = 0;
-    for (let x = -30; x < 110; x += 2) for (let z = -60; z < 60; z += 2) {
-      c.set(water ? (((x + z) / 2) % 2 ? 0x5a96f2 : 0x5290ee) : (((x + z) / 2) % 2 ? PALETTE.grass : PALETTE.grassDark)); this.groundInst.setColorAt(i++, c);
-    }
-    this.groundInst.instanceColor.needsUpdate = true;
-    this.waves.visible = water;
+    const water = env === 'water', g = this.floorCanvas.getContext('2d');
+    const [a, b] = water ? ['#5a96f2', '#5290ee'] : ['#' + PALETTE.grass.toString(16).padStart(6, '0'), '#' + PALETTE.grassDark.toString(16).padStart(6, '0')];
+    g.fillStyle = a; g.fillRect(0, 0, 2, 2); g.fillStyle = b; g.fillRect(0, 0, 1, 1); g.fillRect(1, 1, 1, 1);
+    this.floorTex.needsUpdate = true;
+    this.waves.visible = water; this.mountains.visible = !water; this.islands.visible = water;
     if (this.pathMesh) this.pathMesh.material.color.set(water ? 0xe8d3ae : PALETTE.path);
   }
 
@@ -366,6 +402,11 @@ export class World {
     if (this.mode === 'portrait' && this.walker && !this.reducedMotion) this.walker.rotation.y = Math.sin(performance.now() / 1400) * 0.5;
 
     this.updateCamera(dt, b, len, opts);
+    // Inside a tunnel the daylight fades, so only the tunnel lamps glow; it brightens again at the exit.
+    const cx = this.car.position.x;
+    const inTunnel = this.mode === 'ride' && this.carAt == null && (this.coaster.userData.tunnels || []).some(t => cx > t.x0 - 1 && cx < t.x1 - 0.5);
+    this.light += ((inTunnel ? 0.22 : 1) - this.light) * (this.reducedMotion ? 1 : Math.min(1, dt * 5));
+    this.hemi.intensity = 1.5 * this.light; this.sun.intensity = 2.0 * this.light;
     this.renderer.render(this.scene, this.camera);
     if (this.guideDock) this.renderDockedGuide();
     else if (this.guide.parent !== this.scene) { this.scene.add(this.guide); this.guide.rotation.set(0, 0, 0); }
@@ -400,8 +441,9 @@ export class World {
       const w = this.walker.position; pos.set(w.x + 0.6, 2.2, w.z + 5.5); look.set(w.x + 0.6, 1.1, w.z);
     } else if (this.mode === 'hub' && this.overview) {
       // Pull back to show the whole coaster behind the park.
-      const span = len * BEAT_LEN, cx = span / 2;
-      pos.set(cx, 26 + span * 0.12, 62 + span * 0.25); look.set(cx, 3, 4);
+      // Framed so the whole coaster fits and you and the guide stay in view at the bottom right.
+      const span = len * BEAT_LEN, cx = span / 2 - 4;
+      pos.set(cx, 30 + span * 0.12, 74 + span * 0.25); look.set(cx, 2, 10);
     } else if (this.mode === 'hub') {
       const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding || this.flight ? this.walker.position.y * (this.flight ? 0.5 : 1) : 0) : this.pathPoint(this.walkS);
       pos.set(w.x + 2, 9 + w.y, w.z + 15); look.set(w.x + 2, 2.5 + w.y, w.z - 6);

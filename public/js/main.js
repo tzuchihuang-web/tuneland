@@ -841,9 +841,9 @@ function placeBubble() {
   const b = $('bubble'); if (b.hidden) return;
   const g = world.guideScreen();
   const w = b.offsetWidth, half = w / 2, margin = 12;
-  // While the camera pulls back to show the whole coaster, the bubble waits in the open sky at the top.
-  const x = world.overview ? innerWidth / 2 : Math.max(half + margin, Math.min(innerWidth - half - margin, g.x));
-  const y = world.overview ? b.offsetHeight + 110 : Math.min(innerHeight - 100, Math.max(b.offsetHeight + 70, g.y - 18));
+  // The bubble always stays with the guide. When the camera pulls back, it stays on screen next to where the guide is.
+  const x = Math.max(half + margin, Math.min(innerWidth - half - margin, g.x));
+  const y = Math.min(innerHeight - 24, Math.max(b.offsetHeight + 70, g.y - 18));
   // Only move when the guide really moved, so buttons in the bubble hold still under the pointer.
   const px = Math.round(x), py = Math.round(y), lx = +b.dataset.x || 0, ly = +b.dataset.y || 0;
   if (Math.abs(px - lx) < 3 && Math.abs(py - ly) < 3) return;
