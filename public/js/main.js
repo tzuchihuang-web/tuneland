@@ -8,10 +8,21 @@ import { Conversation } from './dialogue.js';
 import { heightAt } from './track.js';
 import * as S from './song.js';
 import * as store from './store.js';
+import * as cloud from './cloud.js';
 
 const $ = id => document.getElementById(id);
 const world = new World($('world'));
 let P = store.load();
+// Cloud (Supabase): if this player's cloud copy is newer than this browser's, use it; otherwise send ours up.
+// The game never waits on it for long and works the same without it.
+const cloudReady = (async () => {
+  try {
+    const remote = await cloud.pullProfile();
+    if (remote?.data && remote.updatedAt > (P.updatedAt || 0) + 1000 && screen === 'start') { P = store.fromData(remote.data); store.save(P); }
+    else cloud.queueProfile(P);
+    return true;
+  } catch { return false; }
+})();
 let screen = 'start', station = null, undoStack = [], future = [], entrySnapshot = null;
 let rideCtx = null, pendingRemix = null, focusKey = null, selectedNote = null, scrubbing = false;
 let triedTempos = new Set(), triedInstruments = new Set();
@@ -55,7 +66,7 @@ function award(id) {
   toast(`Badge earned: ${a.name}${a.reward !== 'Badge' ? '. Unlocked: ' + a.reward : ''}`); syncBadgeCount();
 }
 function syncBadgeCount() { $('badge-count').textContent = `Badges ${P.achievements.length}/${store.ACHIEVEMENTS.length}`; }
-function save() { store.save(P); }
+function save() { P.updatedAt = Date.now(); store.save(P); cloud.queueProfile(P); }
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const riderName = () => store.displayName(P);
@@ -84,13 +95,29 @@ function dialog(title, html, actions) {
 async function enter(muted) {
   P.settings.muted = muted; save(); engine.setMuted(muted); syncSoundBtn();
   try { await engine.unlock(); await engine.loadInstrument('piano'); } catch { toast('Sound could not load. You can still play muted.'); }
+  await Promise.race([cloudReady, new Promise(r => setTimeout(r, 2500))]);
+  engine.setMuted(P.settings.muted); syncSoundBtn();
   route();
+  checkCrowd();
 }
 $('btn-enter').addEventListener('click', () => enter(false));
 $('btn-enter-muted').addEventListener('click', () => enter(true));
 
+// Crowd Pleaser: other riders have taken your shared coasters for 10 rides in all.
+async function checkCrowd() {
+  if (P.achievements.includes('crowd-pleaser')) return;
+  try { const rows = await cloud.myRides(); if (rows.reduce((a, r) => a + r.rides, 0) >= 10) award('crowd-pleaser'); } catch { /* offline */ }
+}
 function route() {
   const h = location.hash;
+  const m = h.match(/^#\/c\/([a-z0-9]+)$/);
+  if (m) {
+    cloud.fetchCoaster(m[1]).then(row => {
+      const song = S.clampSong(row.song); song.title = song.title || row.title;
+      startRide(song, { share: true, author: { n: row.author || 'a Tuneland rider' }, cloudId: row.id });
+    }).catch(err => { toast(err.message || 'That coaster could not load.'); window.history.replaceState(null, '', '#/'); route(); });
+    return;
+  }
   if (h.startsWith('#/ride?c=')) {
     try { const { song, author } = S.decodeSong(h.slice(9)); return startRide(song, { share: true, author }); }
     catch { toast('That share link looks broken.'); window.history.replaceState(null, '', '#/'); }
@@ -253,10 +280,23 @@ $('walk-prev').addEventListener('click', () => walkBy(-1));
 
 // Keys use physical key codes so they also work with an input method (for example Zhuyin) switched on.
 const held = new Set();
+// Walking keys follow the screen, not the order of the stops: Right walks toward the right of the screen
+// wherever the winding path is heading, Up walks away from you, and so on.
+const WALK_KEYS = { ArrowRight: [1, 0], KeyD: [1, 0], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] };
+let walkSign = 1, freshPress = false;
+function heldWalkDir() {
+  let dx = 0, dz = 0; for (const k of held) if (WALK_KEYS[k]) { dx += WALK_KEYS[k][0]; dz += WALK_KEYS[k][1]; }
+  if (!dx && !dz) return 0;
+  const t = world.curve.getTangentAt(Math.max(0, Math.min(1, world.walkS / world.pathLen)));
+  const along = (t.x * dx + t.z * dz) / Math.hypot(dx, dz);
+  if ((Math.abs(along) > 0.25 || freshPress) && along) walkSign = Math.sign(along); // on a bend that runs straight toward you, keep going the same way
+  freshPress = false;
+  return walkSign;
+}
 const isField = t => t.matches('input, textarea, select, [contenteditable]');
 document.addEventListener('keydown', e => {
   if (screen !== 'hub' || $('dlg').open || isField(e.target)) return;
-  if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) { held.add(e.code); e.preventDefault(); return; }
+  if (WALK_KEYS[e.code]) { if (!held.has(e.code)) freshPress = true; held.add(e.code); e.preventDefault(); return; }
   const onButton = e.target.closest('button, a');
   if (e.code === 'KeyE' || ((e.code === 'Enter' || e.code === 'NumpadEnter') && !onButton)) {
     const st = nearestStation(); if (st && isOpen(st)) { e.preventDefault(); enterStop(st); }
@@ -339,7 +379,7 @@ const SCRIPTS = {
       wait: (t, d) => t === 'dyn' && (d.level === 1 || d.preset) && 'Quieter, and the park beside that bar is empty and open.' },
     { say: 'Try a quick shape: Grow louder starts soft and ends loud. Musicians call that a crescendo.', shape: 'stairs', highlight: '[data-preset="grow"]',
       wait: (t, d) => t === 'dyn' && d.preset && 'Hear how it builds? The park fills up as the music grows.' },
-    freeStep('Your turn. Shape the loud and soft parts of your song. One exception to remember: a bar with no notes at all is silent, and the car rides through a tunnel there. Press Finish station when you are happy.'),
+    freeStep('Your turn. Shape the loud and soft parts of your song. One exception to remember: a rest longer than one beat is silent, and the car rides through a tunnel exactly as long as the rest. Press Finish station when you are happy.'),
   ],
   beat: () => [
     { say: 'This is Beat. A steady clap under your melody helps everyone feel the pulse. What changes: a lamp appears beside the track for each clap, and it lights up the moment you hear the clap.', shape: 'cube', next: 'Show me' },
@@ -389,7 +429,7 @@ const SCRIPTS = {
 };
 
 const GOALS = {
-  dynamics: s => [['Make a soft bar', s.dyn.includes(1)], ['Make a loud bar', s.dyn.includes(3)], ['Make it grow: a bar louder than the one before', s.dyn.some((v, i) => i && v > s.dyn[i - 1])], ['Bonus: a silent bar (tunnel)', s.melody.length > 0 && S.silentBars(s).some(Boolean)]],
+  dynamics: s => [['Make a soft bar', s.dyn.includes(1)], ['Make a loud bar', s.dyn.includes(3)], ['Make it grow: a bar louder than the one before', s.dyn.some((v, i) => i && v > s.dyn[i - 1])], ['Bonus: a rest longer than one beat (tunnel)', S.silentSpans(s).length > 0]],
   beat: s => [['Add at least 4 claps', s.claps.length >= 4], ['Clap on a strong beat (beat 1)', s.claps.some(b => b % 4 === 0)], ['Try the backbeat: beats 2 and 4', s.claps.some(b => b % 4 === 1) && s.claps.some(b => b % 4 === 3)]],
   chords: s => [['Give 4 bars a chord', s.chords.filter(Boolean).length >= 4], ['Use a bright chord', s.chords.some(c => CHORDS[c]?.mood === 'bright')], ['Use a gentle chord', s.chords.some(c => CHORDS[c]?.mood === 'gentle')]],
   pitch: s => [['Place at least 4 notes', s.melody.length >= 4], ['Use at least 3 different notes', new Set(s.melody.map(n => n.midi)).size >= 3], ['Bonus: use all five of C, D, E, G and A', usesAllFive(s)]],
@@ -669,7 +709,7 @@ let waitForEdit = false;
 function startOnEdit() { if (!waitForEdit) return; waitForEdit = false; if (!engine.playing) { engine.play(); syncPlayBtn(); } }
 function afterChange(msg) {
   save(); refreshWorldSong(); engine.setSong(P.song); startOnEdit();
-  if (P.song.melody.length && S.silentBars(P.song).some(Boolean)) award('silent-tunnel');
+  if (S.silentSpans(P.song).length) award('silent-tunnel');
   if ([0, 2, 4, 5, 7, 9, 11].every(pc => P.song.melody.some(n => n.midi % 12 === pc))) award('full-scale');
   if (selectedNote && !P.song.melody.includes(selectedNote)) selectedNote = null;
   if (msg) announce(msg);
@@ -715,9 +755,23 @@ function syncPlayBtn() { $('cc-play').textContent = engine.playing ? 'Pause' : '
 
 // ---------- sharing ----------
 function shareUrl() { return `${location.origin}${location.pathname}#/ride?c=${S.encodeSong(P.song, { n: riderName() })}`; }
-function makeShare(target = $('share-box')) {
-  const url = shareUrl();
-  target.innerHTML = `<label class="field" for="share-url">Share link</label><input id="share-url" class="text-input" readonly value="${esc(url)}" style="max-width:640px"><div class="row"><button class="btn primary small-btn" id="copy-share">Copy link</button></div><p class="small">Anyone with this link can ride your coaster. It shows your name or rider code (${esc(riderName())}).</p>`;
+// A share link: a short cloud link (#/c/id) that counts rides, or, when the cloud cannot be reached,
+// a long link that carries the whole song in it and works anywhere.
+async function cloudShareUrl() {
+  const enc = S.encodeSong(P.song, { n: riderName() });
+  P.shares = P.shares || {};
+  let id = P.shares[enc];
+  if (!id) {
+    id = await Promise.race([cloud.shareCoaster(P.song, riderName()), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 6000))]);
+    P.shares = Object.fromEntries([...Object.entries(P.shares), [enc, id]].slice(-20)); save();
+  }
+  return `${location.origin}${location.pathname}#/c/${id}`;
+}
+async function makeShare(target = $('share-box')) {
+  target.innerHTML = '<p class="small" role="status">Making your share link…</p>';
+  let url, cloudLink = true;
+  try { url = await cloudShareUrl(); } catch { url = shareUrl(); cloudLink = false; }
+  target.innerHTML = `<label class="field" for="share-url">Share link</label><input id="share-url" class="text-input" readonly value="${esc(url)}" style="max-width:640px"><div class="row"><button class="btn primary small-btn" id="copy-share">Copy link</button></div><p class="small">Anyone with this link can ride your coaster. It shows your name or rider code (${esc(riderName())}).${cloudLink ? ' Rides by other people are counted toward the Crowd Pleaser badge.' : ' The cloud could not be reached, so this longer link carries the whole song and rides are not counted.'}</p>`;
   $('copy-share').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { $('share-url').select(); toast('Press Ctrl+C or Cmd+C to copy.'); }
   });
@@ -767,8 +821,8 @@ function newCoaster() {
 }
 
 // ---------- ride ----------
-function startRide(song, { share, author }) {
-  rideCtx = { song, share, author }; world.clearExit();
+function startRide(song, { share, author, cloudId }) {
+  rideCtx = { song, share, author, cloudId }; world.clearExit();
   if (share) world.setLook(P.created ? P.look : undefined);
   refreshWorldSong(song); engine.stop(); engine.setSong(song); engine.loop = false; engine.onEnd = endRide;
   world.mode = P.settings.reducedMotion ? 'side' : 'ride';
@@ -783,6 +837,7 @@ function startRide(song, { share, author }) {
 $('ride-play').addEventListener('click', async () => {
   try { await engine.unlock(); } catch { /* muted */ }
   $('ride-play').hidden = true; $('ride-sign').hidden = true; $('ride-pause').disabled = false;
+  if (rideCtx.cloudId && !rideCtx.counted) { rideCtx.counted = true; cloud.countRide(rideCtx.cloudId); }
   await engine.play(0); $('ride-pause').focus();
 });
 $('ride-pause').addEventListener('click', () => { if (engine.playing) engine.pause(); else engine.play(); $('ride-pause').textContent = engine.playing ? 'Pause' : 'Resume'; });
@@ -903,6 +958,7 @@ const BADGE_ICON = {
   'night-owl': '<rect x="6" y="6" width="52" height="52" rx="8" fill="#2B2275" stroke="#1B1540" stroke-width="3"/><path d="M40 16a12 12 0 1 0 8 22a14 14 0 0 1-8-22z" fill="#FFD23A"/><circle cx="18" cy="20" r="2" fill="#fff"/><circle cx="26" cy="44" r="2" fill="#fff"/>',
   'full-scale': ['#E4505D', '#F08A2C', '#E8B923', '#9B6BD6', '#2FA37A', '#4B78DB', '#7D8799'].map((c, i) => `<rect x="${4 + i * 8}" y="${44 - i * 5}" width="7" height="${10 + i * 5}" fill="${c}" stroke="#1B1540" stroke-width="2"/>`).join(''),
   'remixer': '<path d="M14 24a18 18 0 0 1 32-6M50 40a18 18 0 0 1-32 6" fill="none" stroke="#1B1540" stroke-width="4"/><path d="M46 8v10H36M18 56V46h10" fill="none" stroke="#D9488F" stroke-width="4"/>',
+  'crowd-pleaser': '<path d="M32 6l7 15 16 2-12 11 3 16-14-8-14 8 3-16L9 23l16-2z" fill="#E8B923" stroke="#1B1540" stroke-width="3"/><circle cx="32" cy="30" r="5" fill="#E4505D"/>',
   'first-share': '<circle cx="16" cy="32" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><circle cx="48" cy="16" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><circle cx="48" cy="48" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><path d="M22 29l20-10M22 35l20 10" stroke="#1B1540" stroke-width="3"/>',
 };
 function openBadges() {
@@ -982,7 +1038,7 @@ function placeBubble() {
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (screen === 'hub') {
-    const dir = (held.has('ArrowRight') || held.has('KeyD') ? 1 : 0) - (held.has('ArrowLeft') || held.has('KeyA') ? 1 : 0);
+    const dir = heldWalkDir();
     if (dir && !world.boarding && !world.seated && !world.flight) world.walkTarget = Math.max(0, Math.min(maxWalk(), world.walkS + dir * 2));
     hubTick(false);
   }

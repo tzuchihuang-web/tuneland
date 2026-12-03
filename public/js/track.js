@@ -1,7 +1,7 @@
 // Builds the coaster from music data. Forward (x) = beats, height (y) = pitch.
 import * as THREE from '../vendor/three.module.js';
 import { BEAT_LEN, SEMITONE_H, BASE_PITCH, TRACK_BASE, BEATS_PER_BAR, PALETTE, pitchStyle, CHORDS, VOICES } from './config.js';
-import { totalBeats, silentBars, voiceNotes } from './song.js';
+import { totalBeats, silentSpans, voiceNotes } from './song.js';
 
 export const pitchY = midi => TRACK_BASE + (midi - BASE_PITCH) * SEMITONE_H;
 const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
@@ -65,7 +65,7 @@ const TRACK_LOOK = {
   piano: { plank: [0xc8925a, 0xb57f4b], rail: 0x1b1540, thick: 0.36, width: 1.8 },
   xylophone: { plank: [0xa0522d, 0xb8693c], rail: 0x1b1540, thick: 0.22, width: 2.2, keys: true },
   harp: { plank: [0xe8c15a], rail: 0xc99a2e, thick: 0.1, width: 1.5, strings: true },
-  flute: { plank: [0xd9dde6], rail: 0x8a93a8, thick: 0.14, width: 1.7, tube: true },
+  flute: { plank: [0xdfe9f7, 0xcfdcf0], rail: 0x8a93a8, thick: 0.14, width: 1.7, hoops: true },
 };
 
 // Voices station (its one feature): each voice gets its own track, with a partner riding it.
@@ -108,8 +108,8 @@ export function buildTrack(song) {
   const look = TRACK_LOOK[song.instrument] || TRACK_LOOK.piano;
   const planks = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), steps);
   const rails = instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps * 2);
-  const tube = look.tube ? instanced(new THREE.MeshLambertMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.32, depthWrite: false }), steps * 3) : null;
-  if (tube) { tube.castShadow = false; tube.renderOrder = 2; }
+  // Flute: the car rides through a row of thin silver hoops, one every beat, like air moving through a pipe.
+  const hoops = look.hoops ? instanced(new THREE.MeshLambertMaterial({ color: 0xc9d3e6 }), (Math.ceil(len * 2) + 1) * 3) : null;
   const cable = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps) : null;
   const strings = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: 0xf2d27a }), Math.ceil(len * 2) + 1) : null;
   const strip = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), steps);
@@ -125,10 +125,6 @@ export function buildTrack(song) {
     const gap = look.keys && i % 4 === 3; // xylophone: a gap after every key (half a beat)
     m4.compose(mid.clone().add(new THREE.Vector3(0, -0.12 - (look.thick - 0.22) / 2, 0)), q, s.set(gap ? 0.0001 : segLen + 0.02, look.thick, look.width)); planks.setMatrixAt(i, m4);
     planks.setColorAt(i, color.set(look.plank[Math.floor(b0 / (look.keys ? 0.5 : 1)) % look.plank.length]));
-    if (tube) {
-      m4.compose(mid.clone().add(new THREE.Vector3(0, 1.55, 0)), q, s.set(segLen + 0.02, 0.08, 2.2)); tube.setMatrixAt(i * 3, m4);
-      for (let r = 0; r < 2; r++) { m4.compose(mid.clone().add(new THREE.Vector3(0, 0.7, r ? 1.1 : -1.1)), q, s.set(segLen + 0.02, 1.7, 0.08)); tube.setMatrixAt(i * 3 + 1 + r, m4); }
-    }
     if (cable) { m4.compose(mid.clone().add(new THREE.Vector3(0, 3.2, 0)), q, s.set(segLen + 0.02, 0.12, 0.12)); cable.setMatrixAt(i, m4); }
     // two rails
     for (let r = 0; r < 2; r++) {
@@ -142,7 +138,14 @@ export function buildTrack(song) {
   }
   strip.instanceColor.needsUpdate = true; planks.instanceColor.needsUpdate = true;
   group.add(planks, rails, strip);
-  if (tube) group.add(tube);
+  if (hoops) {
+    for (let k = 0; k <= len; k++) {
+      const a = pointAt(song, Math.min(len - 0.001, k)); q.identity();
+      m4.compose(a.clone().add(new THREE.Vector3(0, 2.8, 0)), q, s.set(0.1, 0.1, 2.3)); hoops.setMatrixAt(k * 3, m4);
+      for (const r of [1, 2]) { m4.compose(a.clone().add(new THREE.Vector3(0, 1.35, r === 1 ? 1.1 : -1.1)), q, s.set(0.1, 2.9, 0.1)); hoops.setMatrixAt(k * 3 + r, m4); }
+    }
+    group.add(hoops);
+  }
   if (cable) {
     // Harp: the rail hangs from a golden cable on thin strings, one every half beat.
     for (let k = 0; k <= len * 2; k++) {
@@ -185,22 +188,21 @@ export function buildTrack(song) {
   group.add(sleepers, stripes);
   group.userData.lamps = lamps;
 
-  // Loud & Soft: a bar where nothing sounds runs through a tunnel.
+  // Loud & Soft: a rest longer than one beat runs through a tunnel exactly as long as the rest.
   // The tunnel is tall and wide enough that the ride camera (behind and above the car) stays inside it,
   // so the rider sees the lit tunnel around them instead of the outside of the roof.
   const tunnelMat = new THREE.MeshLambertMaterial({ color: 0x5a4f96 }), tunnelTop = new THREE.MeshLambertMaterial({ color: 0x6fd8c2 });
   const glowMat = new THREE.MeshLambertMaterial({ color: 0xffe9a8, emissive: 0xffc21a, emissiveIntensity: 1 });
   const rimMat = new THREE.MeshLambertMaterial({ color: 0x1b1540 }); const tunnels = [];
-  silentBars(song).forEach((silent, bar) => {
-    if (!silent || !song.melody.length) return;
-    const b0 = bar * BEATS_PER_BAR, x0 = b0 * BEAT_LEN, w = BEATS_PER_BAR * BEAT_LEN;
-    let y = 0; for (let k = -3; k <= BEATS_PER_BAR; k += 0.5) y = Math.max(y, heightAt(song, Math.min(len - 0.01, Math.max(0, b0 + k))));
-    const top = y + 6, half = 2.6; tunnels.push({ x0, x1: x0 + w, top, half });
+  silentSpans(song).forEach(({ start, end }) => {
+    const x0 = start * BEAT_LEN, w = (end - start) * BEAT_LEN, beats = Math.round((end - start) * 2) / 2;
+    let y = 0; for (let k = start - 3; k <= end; k += 0.5) y = Math.max(y, heightAt(song, Math.min(len - 0.01, Math.max(0, k))));
+    const top = y + 6, half = 2.6; tunnels.push({ x0, x1: x0 + w, top, half, floor: y });
     const t = new THREE.Group(); t.position.set(x0 + w / 2, 0, 0);
     for (const z of [-half, half]) {
       const wall = new THREE.Mesh(box, tunnelMat); wall.scale.set(w, top, 0.6); wall.position.set(0, top / 2, z); wall.castShadow = true; t.add(wall);
       // Warm lamps along the inside of each wall, one per beat.
-      for (let k = 0; k < BEATS_PER_BAR; k++) {
+      for (let k = 0; k < Math.floor(beats); k++) {
         const lamp = new THREE.Mesh(box, glowMat); lamp.scale.set(0.5, 0.5, 0.12);
         lamp.position.set(-w / 2 + (k + 0.5) * BEAT_LEN, y + 1.4, z - Math.sign(z) * 0.36); t.add(lamp);
       }

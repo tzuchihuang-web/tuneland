@@ -314,3 +314,7 @@ h2[tabindex="-1"]:focus { outline: none; box-shadow: none; }
 /* Voices: three parts side by side, options in a 2 × 2 grid */
 .voice-grid .choice-row { grid-template-columns: repeat(2, 1fr); }
 .voice-need { color: var(--ink-2); font-style: italic; }
+/* Sound button: a speaker with waves when on, crossed out when muted */
+#btn-sound svg { width: 20px; height: 20px; display: block; margin: auto; }
+#btn-sound .ico-off, #btn-sound[aria-pressed="true"] .ico-on { display: none; }
+#btn-sound[aria-pressed="true"] .ico-off { display: block; }

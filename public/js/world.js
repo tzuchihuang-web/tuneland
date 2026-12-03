@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.js';
 import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS, VOICES, VOICE_IDS } from './config.js';
 import { buildTrack, buildVoiceTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide, buildPartner } from './avatar.js';
+import { dressPark, pennant, FLAG } from './parkdecor.js';
 import { totalBeats } from './song.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
@@ -181,6 +182,8 @@ export class World {
     for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(box, lambert(0xe9e4f5)); const h = (LIFT.y - 0.2) * (k + 1) / 4; st.scale.set(2.4, h, 0.7); st.position.set(-4.5, h / 2, 4.55 + (2 - k) * 0.7); st.receiveShadow = true; this.park.add(st); }
     const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.2); this.park.add(sign);
     for (const x of [-9, -1]) { const pole = new THREE.Mesh(box, lambert(0xffffff)); pole.scale.set(0.25, 3.2, 0.25); pole.position.set(x, LIFT.y + 1.4, 3.6); this.park.add(pole); }
+    // Theme-park dressing along the path, plus a Ferris wheel and a carousel in the distance.
+    const dressed = dressPark(this, W); this.park.add(dressed.group); this.scene.add(dressed.landmarks); this.spinners = dressed.spinners;
   }
 
   nearestS(x, z) {
@@ -276,7 +279,8 @@ export class World {
     const env = this.env;
     // Loud & Soft: each bar's level decides how busy the park is beside it.
     // Soft = no trees (or boats), medium = 1, loud = 5 plus rabbits (or fish) that hop on the beat.
-    const spots = [[2, 10], [1, -11.5], [3, 13], [0.5, -14.5], [2.5, 16], [1.5, -17.5]];
+    // Trees stand on the far side (left in the ride), so nothing grows onto the park's path on the near side.
+    const spots = [[1, -11.5], [3, -13.5], [0.5, -15.5], [2.5, -17.5], [1.5, -19.5]];
     for (let bar = 0; bar < song.bars; bar++) {
       const level = song.dyn?.[bar] || 2, count = [0, 0, 1, 5][level];
       for (let k = 0; k < count; k++) {
@@ -284,7 +288,7 @@ export class World {
         const t = env === 'water' ? this.boat() : env === 'stars' ? this.crystal() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
         this.decor.add(t); this.trees.push(t);
       }
-      if (level === 3) for (const z of [7.4, -6.3]) {
+      if (level === 3) for (const z of [6, -6.3]) {
         const cr = env === 'water' ? this.fish() : env === 'stars' ? this.lantern() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
         this.decor.add(cr); this.critters.push(cr);
       }
@@ -357,6 +361,7 @@ export class World {
       const p2 = p1.clone(); p2.position.x = 2;
       const sign = this.textSprite(st.short, st.color); sign.position.set(0, 4.4, 0.6);
       g.add(base, roof, p1, p2, sign);
+      for (const x of [-2.2, 2.2]) { const f = pennant(FLAG[(i * 2 + (x > 0 ? 1 : 0)) % FLAG.length]); f.position.set(x, 3.45, -1.5); g.add(f); }
       if (!st.open) { const gate = new THREE.Mesh(box, lambert(0x3a3270)); gate.scale.set(4, 0.25, 0.25); gate.position.set(0, 1.1, 1.5); g.add(gate); }
       if (st.done) { const star = this.textSprite('✓ Done', '#2FA37A', 0.6); star.position.set(0, 2.2, 1.6); g.add(star); }
       this.booths.add(g); return { ...st, group: g };
@@ -485,6 +490,7 @@ export class World {
         u.armL.rotation.x = swing; u.armR.rotation.x = -swing;
       }
     }
+    if (!this.reducedMotion) for (const spin of this.spinners || []) spin(dt, performance.now() / 1000);
     const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.12;
     {
       // The guide floats a little ahead of you on the path.
@@ -567,10 +573,16 @@ export class World {
       const railBehind = c.x - BACK > 0 && c.x - BACK < len * BEAT_LEN ? heightAt(this.song, (c.x - BACK) / BEAT_LEN) : c.y;
       pos.set(c.x - BACK, Math.max(c.y + 5.2, railBehind + 2.6), -0.6);
       look.set(c.x + 4.5, c.y + 0.4, -0.6);
+      // Near a tunnel (car about to enter, inside, or the camera still inside after the car leaves),
+      // keep the camera under the roof so the roof never fills the view.
+      this.camCeil = Infinity;
+      for (const t of this.coaster.userData.tunnels || []) if (pos.x < t.x1 + 1 && c.x > t.x0 - 3) this.camCeil = Math.min(this.camCeil, t.top - 1.3);
+      pos.y = Math.min(pos.y, this.camCeil);
     }
     if (this.mode === 'ride' && !opts.snap && !this.reducedMotion) {
       // Position follows gently; the aim follows fast, so the car stays in view even when it drops quickly.
       this.camPos.lerp(pos, Math.min(1, dt * 3)); this.camLook.lerp(look, Math.min(1, dt * 9));
+      if (!this.offCar) this.camPos.y = Math.min(this.camPos.y, this.camCeil ?? Infinity);
       this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
       const fov = this.offCar ? 42 : 55; if (Math.abs(this.camera.fov - fov) > 0.1) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 3); this.camera.updateProjectionMatrix(); }
       return;

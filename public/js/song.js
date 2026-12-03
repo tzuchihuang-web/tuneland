@@ -84,6 +84,16 @@ export function fitLayers(song) {
 export function silentBars(song) {
   return Array.from({ length: song.bars }, (_, bar) => !song.melody.some(n => n.start < (bar + 1) * BEATS_PER_BAR && n.start + n.dur > bar * BEATS_PER_BAR));
 }
+// Rests longer than one beat, where the melody is silent: the car rides through a tunnel for exactly that long.
+// A rest of one beat or less is just a breath and gets no tunnel.
+export function silentSpans(song) {
+  if (!song.melody.length) return [];
+  const notes = [...song.melody].sort((a, b) => a.start - b.start), out = [];
+  let t = 0;
+  for (const n of notes) { if (n.start - t > 1) out.push({ start: t, end: n.start }); t = Math.max(t, n.start + n.dur); }
+  if (totalBeats(song) - t > 1) out.push({ start: t, end: totalBeats(song) });
+  return out;
+}
 export const barOf = beat => Math.floor(beat / BEATS_PER_BAR);
 
 export function setBars(song, bars) {

@@ -15,7 +15,7 @@ export const ACHIEVEMENTS = [
   { id: 'station-chords', name: 'Chords Explorer', how: 'Finish the Chords station.', reward: 'Badge' },
   { id: 'station-voices', name: 'Voices Explorer', how: 'Finish the Voices station.', reward: 'Badge' },
   { id: 'station-timbre', name: 'Timbre Explorer', how: 'Finish the Timbre station.', reward: 'Badge' },
-  { id: 'silent-tunnel', name: 'Silent Tunnel', how: 'Leave a whole bar silent so your coaster runs through a tunnel.', reward: 'Badge' },
+  { id: 'silent-tunnel', name: 'Silent Tunnel', how: 'Leave a rest longer than one beat so your coaster runs through a tunnel.', reward: 'Badge' },
   { id: 'into-the-blue', name: 'Into the Blue', how: 'Use a gentle (minor) chord.', reward: 'Badge' },
   { id: 'all-five', name: 'All Five', how: 'Use all five notes C, D, E, G and A in one melody.', reward: 'Note crown hat' },
   { id: 'first-ride', name: 'First Ride', how: 'Ride your own coaster from start to finish.', reward: 'Headphones, the drum kit and all seven notes' },
@@ -24,6 +24,7 @@ export const ACHIEVEMENTS = [
   { id: 'full-scale', name: 'Full Scale', how: 'Use all seven notes, C D E F G A B, in one melody.', reward: 'Flute' },
   { id: 'remixer', name: 'Remixer', how: 'Remix a coaster someone shared with you.', reward: 'Badge' },
   { id: 'first-share', name: 'First Share', how: 'Create a share link for your coaster.', reward: 'Badge' },
+  { id: 'crowd-pleaser', name: 'Crowd Pleaser', how: 'Other riders take your shared coasters for 10 rides in all.', reward: 'Badge' },
 ];
 
 function riderCode() { return 'Rider-' + String(Math.floor(1000 + Math.random() * 9000)); }
@@ -54,6 +55,7 @@ export function unlock(p, id) {
   return ACHIEVEMENTS.find(a => a.id === id);
 }
 
+export function fromData(d) { const p = { ...freshProfile(), ...(d || {}) }; p.song = clampSong(p.song); return p; }
 export function saveCode(p) { return 'TL1.' + toBase64Url(JSON.stringify(p)); }
 export function restoreCode(text) {
   const t = text.trim(); if (!t.startsWith('TL1.')) throw new Error('That does not look like a Tuneland save code.');
