@@ -863,7 +863,7 @@ function newCoaster() {
 
 // ---------- ride ----------
 function startRide(song, { share, author, cloudId }) {
-  rideCtx = { song, share, author, cloudId }; world.clearExit();
+  rideCtx = { song, share, author, cloudId }; world.clearExit(); world.carAt = null;
   if (share) world.setLook(P.created ? P.look : undefined);
   refreshWorldSong(song, !!share); engine.stop(); engine.setSong(song); engine.loop = false; engine.onEnd = endRide;
   world.mode = P.settings.reducedMotion ? 'side' : 'ride';
