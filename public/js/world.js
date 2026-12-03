@@ -205,7 +205,6 @@ export class World {
     this.park.add(deck, edgeStripe);
     for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; this.park.add(rb(2.4, h, 0.7, 0xe2dcf5, -4.5, h / 2, 4.55 + (2 - k) * 0.7, Math.min(0.1, h * 0.3))); }
     const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.9); this.park.add(sign);
-    for (const x of [-9, -1]) { const pole = cyl(0.13, 0.13, 3.4, 0xfff6e8); pole.position.set(x, LIFT.y + 1.6, 3.9); this.park.add(pole); }
     // Theme-park dressing along the path, plus a Ferris wheel and a carousel in the distance.
     const dressed = dressPark(this, W); this.park.add(dressed.group); this.scene.add(dressed.landmarks); this.spinners = dressed.spinners;
   }
@@ -248,7 +247,6 @@ export class World {
     const px = x0 + EXIT.stop;
     this.lift.add(rb(9, LIFT.y - 0.2, 3.6, 0xf3f0ff, px, (LIFT.y - 0.2) / 2, 2.4, 0.2), rb(9, 0.08, 0.3, 0xffd23a, px, LIFT.y - 0.17, 0.75, 0.03));
     for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; this.lift.add(rb(0.7, h, 2.4, 0xe2dcf5, px + 4.85 + (2 - k) * 0.7, h / 2, 2.4, Math.min(0.1, h * 0.3))); }
-    for (const dx of [-4, 4]) { const pole = cyl(0.13, 0.13, 3.4, 0xfff6e8); pole.position.set(px + dx, LIFT.y + 1.6, 3.9); this.lift.add(pole); }
     const sign = this.textSprite('Exit', '#E4505D'); sign.position.set(px, 4.6, 3.9); this.lift.add(sign);
     this.exitInfo = { x0, px };
   }
