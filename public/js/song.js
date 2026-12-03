@@ -1,8 +1,8 @@
 // Song data model: the only source of truth for the coaster.
-import { SCALE, TEMPO, BEATS_PER_BAR, CHORDS } from './config.js';
+import { SCALE_FULL, TEMPO, BEATS_PER_BAR, CHORDS, INSTRUMENTS, ENVIRONMENTS, VOICE_STYLES } from './config.js';
 
 export function emptySong() {
-  return { v: 2, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill('') };
+  return { v: 3, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill(''), voices: { bass: '', harmony: '' }, beatSound: 'clap', remixOf: '' };
 }
 
 // Original demo melody "Meadow Steps". Notes are {start, dur, midi} in beats.
@@ -97,13 +97,17 @@ export function clampSong(raw) {
   const s = { ...emptySong(), ...(raw || {}) };
   s.bars = s.bars === 16 ? 16 : 8;
   s.bpm = Math.round(Math.min(TEMPO.max, Math.max(TEMPO.min, Number(s.bpm) || TEMPO.default)));
-  s.instrument = ['piano', 'xylophone'].includes(s.instrument) ? s.instrument : 'piano';
-  s.env = s.env === 'water' ? 'water' : 'meadow';
+  s.instrument = INSTRUMENTS[s.instrument]?.melody ? s.instrument : 'piano';
+  s.env = ENVIRONMENTS[s.env] ? s.env : 'meadow';
+  const v = s.voices || {};
+  s.voices = { bass: VOICE_STYLES[v.bass] ? v.bass : '', harmony: VOICE_STYLES[v.harmony] ? v.harmony : '' };
+  s.beatSound = s.beatSound === 'drums' ? 'drums' : 'clap';
+  s.remixOf = String(s.remixOf || '').slice(0, 30);
   s.title = String(s.title || '').slice(0, 40);
   const max = s.bars * BEATS_PER_BAR;
   s.melody = (Array.isArray(s.melody) ? s.melody : [])
     .map(n => ({ start: Math.round(Number(n.start) * 2) / 2, dur: Math.round(Number(n.dur) * 2) / 2, midi: Number(n.midi) }))
-    .filter(n => n.start >= 0 && n.start < max && n.dur >= 0.5 && SCALE.includes(n.midi))
+    .filter(n => n.start >= 0 && n.start < max && n.dur >= 0.5 && SCALE_FULL.includes(n.midi))
     .map(n => ({ ...n, dur: Math.min(n.dur, max - n.start) }));
   sortMelody(s);
   // drop overlaps
@@ -115,19 +119,44 @@ export function clampSong(raw) {
 
 export const cloneSong = s => JSON.parse(JSON.stringify(s));
 
+// Voices station: the bass and harmony parts are made from each bar's chord, in the chosen style.
+// A bar without a chord is a rest for the voices.
+export function voiceNotes(song, voice) {
+  const style = song.voices?.[voice]; if (!style) return [];
+  const out = [];
+  (song.chords || []).forEach((id, bar) => {
+    const ch = CHORDS[id]; if (!ch) return;
+    const b0 = bar * BEATS_PER_BAR;
+    if (voice === 'bass') {
+      const root = ch.notes[0] - 12, fifth = root + 7, oct = root + 12;
+      if (style === 'long') out.push({ start: b0, dur: 4, midi: root });
+      if (style === 'broken') [root, fifth, oct, fifth].forEach((m, k) => out.push({ start: b0 + k, dur: 1, midi: m }));
+      if (style === 'short') for (let k = 0; k < 4; k++) out.push({ start: b0 + k, dur: 0.5, midi: root });
+    } else {
+      const t = ch.notes.map(m => m + 12);
+      if (style === 'long') out.push({ start: b0, dur: 4, midi: t[1] });
+      if (style === 'broken') [t[0], t[1], t[2], t[1]].forEach((m, k) => out.push({ start: b0 + k, dur: 1, midi: m }));
+      if (style === 'short') for (let k = 0; k < 4; k++) out.push({ start: b0 + k, dur: 0.5, midi: t[2] });
+    }
+  });
+  return out;
+}
+
 // Compact text form for share links: everything needed to rebuild the ride.
 export function encodeSong(song, author) {
   const data = {
     t: song.title, b: song.bars, p: song.bpm, i: song.instrument, e: song.env,
     m: song.melody.map(n => [n.start * 2, n.dur * 2, n.midi]), a: author || null,
     d: song.dyn.join(''), k: song.claps, c: song.chords.join('.'),
+    vb: song.voices?.bass || '', vh: song.voices?.harmony || '', bs: song.beatSound === 'drums' ? 'd' : '', r: song.remixOf || '',
   };
   return toBase64Url(JSON.stringify(data));
 }
 export function decodeSong(text) {
   const d = JSON.parse(fromBase64Url(text));
   const song = clampSong({ title: d.t, bars: d.b, bpm: d.p, instrument: d.i, env: d.e, melody: (d.m || []).map(([s, l, m]) => ({ start: s / 2, dur: l / 2, midi: m })),
-    dyn: d.d ? String(d.d).split('').map(Number) : undefined, claps: d.k || [], chords: d.c ? String(d.c).split('.') : undefined });
+    dyn: d.d ? String(d.d).split('').map(Number) : undefined, claps: d.k || [], chords: d.c ? String(d.c).split('.') : undefined,
+    voices: { bass: d.vb || '', harmony: d.vh || '' }, beatSound: d.bs === 'd' ? 'drums' : 'clap', remixOf: d.r || '' });
   return { song, author: d.a || null };
 }
 

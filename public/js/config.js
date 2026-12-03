@@ -12,6 +12,8 @@ export const BEATS_PER_BAR = 4;     // 4/4 only
 
 // Pitches available in the first round: C D E G A pentatonic, two octaves + top C.
 export const SCALE = [60, 62, 64, 67, 69, 72, 74, 76, 79, 81, 84];
+// After the first ride the grid opens up to all seven note names (adds F and B).
+export const SCALE_FULL = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
 
 export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 export function noteName(midi) { return NOTE_NAMES[midi % 12] + (Math.floor(midi / 12) - 1); }
@@ -56,15 +58,32 @@ export const CHORDS = {
 };
 export const CHORD_IDS = Object.keys(CHORDS);
 
+// Melody instruments (Timbre station). Each one gives the melody track its own material and shape.
+// `unlock` names the badge that opens it. Samples: VSCO-2-CE (CC0), see audio/CREDITS.txt.
 export const INSTRUMENTS = {
-  piano: { label: 'Piano', samples: [53, 57, 61, 65, 69, 73, 77, 81, 85, 89], dir: 'piano', release: 0.25 },
-  xylophone: { label: 'Xylophone', samples: [55, 60, 67, 72, 79, 84], dir: 'xylophone', release: 0.12 },
+  piano: { label: 'Piano', samples: [53, 57, 61, 65, 69, 73, 77, 81, 85, 89], dir: 'piano', release: 0.25, track: 'Wooden blocks', melody: true },
+  xylophone: { label: 'Xylophone', samples: [55, 60, 67, 72, 79, 84], dir: 'xylophone', release: 0.12, track: 'Separate wooden keys', melody: true },
+  harp: { label: 'Harp', samples: [45, 48, 52, 55, 59, 62, 65, 69, 72, 76, 79, 83, 86, 89, 93, 95, 98], dir: 'harp', release: 0.6, track: 'A rail hung from golden strings', melody: true, unlock: 'second-song' },
+  flute: { label: 'Flute', samples: [60, 64, 69, 72, 76, 81, 84, 88, 93, 96], dir: 'flute', release: 0.15, track: 'A glass tube', melody: true, unlock: 'full-scale' },
+  bass: { label: 'Double bass', samples: [28, 30, 31, 34, 36, 38, 40, 42, 44, 45, 49, 52, 56, 59], dir: 'bass', release: 0.2 },
+};
+export const MELODY_INSTRUMENTS = Object.keys(INSTRUMENTS).filter(k => INSTRUMENTS[k].melody);
+
+// Voices station: extra parts made from the chords. Each style is a way of playing them.
+export const VOICE_STYLES = {
+  long: { label: 'Long notes', detail: 'one note held for the whole bar' },
+  broken: { label: 'Broken', detail: 'the chord notes one after another, one per beat' },
+  short: { label: 'Short', detail: 'a short note on every beat' },
+};
+export const VOICES = {
+  bass: { label: 'Bass', instrument: 'bass', color: '#7A5232', detail: 'the lowest notes, played on double bass' },
+  harmony: { label: 'Harmony', instrument: 'harp', color: '#E36FA8', detail: 'a second line in the middle, played on harp' },
 };
 
 export const ENVIRONMENTS = {
   meadow: { label: 'Meadow', available: true },
   water: { label: 'On the water', available: true },
-  stars: { label: 'Starry night', available: false },
+  stars: { label: 'Starry night', available: true, unlock: 'night-owl' },
 };
 
 // Palette (editable from the admin page later).

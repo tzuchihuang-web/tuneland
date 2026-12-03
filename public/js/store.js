@@ -13,10 +13,16 @@ export const ACHIEVEMENTS = [
   { id: 'station-dynamics', name: 'Loud & Soft Explorer', how: 'Finish the Loud & Soft station.', reward: 'Badge' },
   { id: 'station-beat', name: 'Beat Explorer', how: 'Finish the Beat station.', reward: 'Badge' },
   { id: 'station-chords', name: 'Chords Explorer', how: 'Finish the Chords station.', reward: 'Badge' },
+  { id: 'station-voices', name: 'Voices Explorer', how: 'Finish the Voices station.', reward: 'Badge' },
+  { id: 'station-timbre', name: 'Timbre Explorer', how: 'Finish the Timbre station.', reward: 'Badge' },
   { id: 'silent-tunnel', name: 'Silent Tunnel', how: 'Leave a whole bar silent so your coaster runs through a tunnel.', reward: 'Badge' },
   { id: 'into-the-blue', name: 'Into the Blue', how: 'Use a gentle (minor) chord.', reward: 'Badge' },
   { id: 'all-five', name: 'All Five', how: 'Use all five notes C, D, E, G and A in one melody.', reward: 'Note crown hat' },
-  { id: 'first-ride', name: 'First Ride', how: 'Ride your own coaster from start to finish.', reward: 'Headphones' },
+  { id: 'first-ride', name: 'First Ride', how: 'Ride your own coaster from start to finish.', reward: 'Headphones, the drum kit and all seven notes' },
+  { id: 'second-song', name: 'Second Song', how: 'Save two coasters to My coasters.', reward: 'Harp' },
+  { id: 'night-owl', name: 'Night Owl', how: 'Save three coasters to My coasters.', reward: 'Starry night' },
+  { id: 'full-scale', name: 'Full Scale', how: 'Use all seven notes, C D E F G A B, in one melody.', reward: 'Flute' },
+  { id: 'remixer', name: 'Remixer', how: 'Remix a coaster someone shared with you.', reward: 'Badge' },
   { id: 'first-share', name: 'First Share', how: 'Create a share link for your coaster.', reward: 'Badge' },
 ];
 

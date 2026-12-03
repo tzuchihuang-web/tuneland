@@ -109,3 +109,17 @@ export function buildCar(color = '#FFD23A') {
   g.add(cube('#2E3A59', 0.25, 0.25, 0.25, -0.55, 0.15, -0.5), cube('#2E3A59', 0.25, 0.25, 0.25, 0.55, 0.15, -0.5));
   return g;
 }
+
+// Voice partners: a small block character for each voice, sitting in its own little car.
+export function buildPartner(color, voice) {
+  const g = new THREE.Group();
+  const cart = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color }));
+  cart.scale.set(1.4, 0.5, 1.0); cart.position.y = 0.3; cart.castShadow = true;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0xfffdf6 }));
+  const size = voice === 'bass' ? 0.8 : 0.6;
+  body.scale.setScalar(size); body.position.set(-0.1, 0.55 + size / 2, 0); body.castShadow = true;
+  const eye = new THREE.MeshLambertMaterial({ color: 0x1b1540 });
+  for (const z of [-0.14, 0.14]) { const e = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), eye); e.scale.set(0.04, 0.1, 0.08); e.position.set(-0.1 + size / 2 + 0.01, 0.6 + size * 0.6, z); g.add(e); }
+  g.add(cart, body);
+  return g;
+}

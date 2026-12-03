@@ -1,8 +1,8 @@
 // The 3D world: meadow, park path with station booths, and the player's coaster.
 import * as THREE from '../vendor/three.module.js';
-import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS } from './config.js';
-import { buildTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
-import { buildAvatar, buildGuide, buildCar, stepGuide } from './avatar.js';
+import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS, VOICES } from './config.js';
+import { buildTrack, buildVoiceTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
+import { buildAvatar, buildGuide, buildCar, stepGuide, buildPartner } from './avatar.js';
 import { totalBeats } from './song.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
@@ -11,7 +11,13 @@ const lambert = c => new THREE.MeshLambertMaterial({ color: c });
 // ends at the boarding platform beside the coaster's lift hill.
 export const PARK = {
   path: [[72, 50], [60, 46], [46, 46], [32, 47], [19, 43], [13, 36], [20, 31], [33, 30.5], [46, 30], [60, 27], [64, 21.5], [53, 18], [41, 17.5], [28, 18], [16, 16], [6, 12.5], [-3, 9], [-4.5, 6]],
-  spots: [[60, 46], [32, 47], [20, 31], [46, 30], [53, 18], [28, 18], [-4.5, 6]],
+  spots: [[60, 46], [32, 47], [13, 36], [33, 30.5], [60, 27], [53, 18], [28, 18], [9, 13.5], [-4.5, 6]],
+};
+// What each environment looks like. The music rules are the same everywhere.
+const ENV_LOOK = {
+  meadow: { floor: [PALETTE.grass, PALETTE.grassDark], path: PALETTE.path, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
+  water: { floor: [0x5a96f2, 0x5290ee], path: 0xe8d3ae, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
+  stars: { floor: [0x332b78, 0x2d266e], path: 0xd8d0ff, fog: 0x2a2466, haze: 0x7a5cc8, top: 0x120d3a, low: 0x2b2275, light: 0.55 },
 };
 const LIFT = { x0: -9, x1: -0.5, y: 1.55 }; // boarding level and where the lift hill starts
 
@@ -25,7 +31,7 @@ export class World {
     this.scene = new THREE.Scene();
     this.sky = skyTexture(); this.scene.background = this.sky.texture; this.haze = new THREE.Color(PALETTE.haze);
     this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 140, 760);
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1400);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1600);
     this.mode = 'hub'; this.reducedMotion = false; this.song = null; this.beat = 0;
     this.camPos = new THREE.Vector3(0, 8, 30); this.camLook = new THREE.Vector3(0, 2, 0);
     this.lights(); this.ground();
@@ -69,6 +75,16 @@ export class World {
       m.scale.set(1.6, 0.18, 0.5); m.position.set(x, 0.05, z); this.waves.add(m);
     }
     this.scenery();
+    // Starry night: a dome of small stars far away (not affected by fog).
+    const sp = [];
+    let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let k = 0; k < 1400; k++) {
+      const a = rnd() * Math.PI * 2, el = Math.asin(0.04 + rnd() * 0.96), r = 1100;
+      sp.push(Math.cos(a) * Math.cos(el) * r + 35, Math.sin(el) * r, Math.sin(a) * Math.cos(el) * r);
+    }
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    this.starField = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfff6d8, size: 2.2, sizeAttenuation: false, fog: false }));
+    this.scene.add(this.starField);
     this.env = null; this.applyEnv('meadow');
   }
 
@@ -109,15 +125,20 @@ export class World {
     }
   }
 
-  // Meadow or water: the environment decides which things show the music, never what they show.
+  // Meadow, water or starry night: the environment decides which things show the music, never what they show.
   applyEnv(env) {
     if (this.env === env) return; this.env = env;
-    const water = env === 'water', g = this.floorCanvas.getContext('2d');
-    const [a, b] = water ? ['#5a96f2', '#5290ee'] : ['#' + PALETTE.grass.toString(16).padStart(6, '0'), '#' + PALETTE.grassDark.toString(16).padStart(6, '0')];
-    g.fillStyle = a; g.fillRect(0, 0, 2, 2); g.fillStyle = b; g.fillRect(0, 0, 1, 1); g.fillRect(1, 1, 1, 1);
+    const look = ENV_LOOK[env] || ENV_LOOK.meadow, g = this.floorCanvas.getContext('2d');
+    const hex = n => '#' + n.toString(16).padStart(6, '0');
+    g.fillStyle = hex(look.floor[0]); g.fillRect(0, 0, 2, 2); g.fillStyle = hex(look.floor[1]); g.fillRect(0, 0, 1, 1); g.fillRect(1, 1, 1, 1);
     this.floorTex.needsUpdate = true;
-    this.waves.visible = water; this.mountains.visible = !water; this.islands.visible = water;
-    if (this.pathMesh) this.pathMesh.material.color.set(water ? 0xe8d3ae : PALETTE.path);
+    this.waves.visible = env === 'water'; this.mountains.visible = env !== 'water'; this.islands.visible = env === 'water';
+    this.starField.visible = env === 'stars';
+    if (this.pathMesh) this.pathMesh.material.color.set(look.path);
+    this.scene.fog.color.set(look.fog);
+    this.baseHaze = new THREE.Color(look.haze); this.haze.copy(this.baseHaze);
+    this.sky.paint(this.haze, look.top, look.low);
+    this.envLight = look.light;
   }
 
   buildPark() {
@@ -209,14 +230,14 @@ export class World {
   // Rebuild everything that depends on the song.
   setSong(song) {
     this.song = song;
-    this.applyEnv(song.env === 'water' ? 'water' : 'meadow');
+    this.applyEnv(ENV_LOOK[song.env] ? song.env : 'meadow');
     disposeGroup(this.coaster); this.scene.remove(this.coaster);
     this.coaster = buildTrack(song); this.scene.add(this.coaster);
     this.buildLift(song);
     disposeGroup(this.decor); this.scene.remove(this.decor);
     this.decor = new THREE.Group(); this.scene.add(this.decor);
     this.trees = []; this.critters = [];
-    const water = this.env === 'water';
+    const env = this.env;
     // Loud & Soft: each bar's level decides how busy the park is beside it.
     // Soft = no trees (or boats), medium = 1, loud = 5 plus rabbits (or fish) that hop on the beat.
     const spots = [[2, 6.5], [1, -6.5], [3, 9.5], [0.5, -9.5], [2.5, 12.5], [1.5, -12.5]];
@@ -224,14 +245,35 @@ export class World {
       const level = song.dyn?.[bar] || 2, count = [0, 0, 1, 5][level];
       for (let k = 0; k < count; k++) {
         const [dx, z] = spots[k];
-        const t = water ? this.boat() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
+        const t = env === 'water' ? this.boat() : env === 'stars' ? this.crystal() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
         this.decor.add(t); this.trees.push(t);
       }
-      if (level === 3) for (const z of [4.6, -4.8]) {
-        const cr = water ? this.fish() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
+      if (level === 3) for (const z of [5.4, -3.6]) {
+        const cr = env === 'water' ? this.fish() : env === 'stars' ? this.lantern() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
         this.decor.add(cr); this.critters.push(cr);
       }
     }
+    // Voices: a track per voice, with a partner riding it.
+    this.voiceRiders = [];
+    for (const voice of ['bass', 'harmony']) {
+      const vt = buildVoiceTrack(song, voice); if (!vt) continue;
+      this.decor.add(vt);
+      const rider = buildPartner(VOICES[voice].color, voice); this.decor.add(rider);
+      this.voiceRiders.push({ rider, at: vt.userData.at });
+    }
+  }
+
+  crystal() {
+    const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xb9a8ff, emissive: 0x5b46c8, emissiveIntensity: 0.6 });
+    const base = new THREE.Mesh(box, mat); base.scale.set(1.2, 2.8, 1.2); base.position.y = 1.4; base.castShadow = true;
+    const tip = new THREE.Mesh(box, mat); tip.scale.set(0.7, 1.6, 0.7); tip.position.y = 3.6; tip.rotation.y = Math.PI / 4;
+    pivot.add(base, tip); g.userData.pivot = pivot; return g;
+  }
+  lantern() {
+    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+    const b = new THREE.Mesh(box, new THREE.MeshLambertMaterial({ color: 0xfff1b8, emissive: 0xffc21a, emissiveIntensity: 0.9 })); b.scale.setScalar(0.5); b.position.y = 1.2;
+    body.add(b); g.userData.body = body; return g;
   }
 
   boat() {
@@ -338,9 +380,11 @@ export class World {
       l.mat.emissive.setHex(on ? 0xffc21a : 0x000000);
     }
 
+    // Voice partners ride their own tracks in time with the music.
+    for (const v of this.voiceRiders || []) { const p = v.at(b), q2 = v.at(Math.min(len, b + 0.05)); v.rider.position.copy(p).add(new THREE.Vector3(0, 0.1, 0)); const d = q2.sub(p); if (d.lengthSq() > 1e-8) v.rider.rotation.z = Math.atan2(d.y, d.x); }
     // Chords: the haze low in the sky follows the chord now playing. Bright chords warm it, gentle (minor) ones cool it.
     const ch = CHORDS[song.chords?.[Math.floor(b / BEATS_PER_BAR)]];
-    const hazeTarget = new THREE.Color(!ch || this.mode === 'hub' ? PALETTE.haze : ch.mood === 'bright' ? 0xffc98a : 0x9fb4ff);
+    const hazeTarget = !ch || this.mode === 'hub' ? this.baseHaze : new THREE.Color(ch.mood === 'bright' ? (this.env === 'stars' ? 0xd08cff : 0xffc98a) : (this.env === 'stars' ? 0x4f6bff : 0x9fb4ff));
     const before = this.haze.getHex(); this.haze.lerp(hazeTarget, this.reducedMotion ? 1 : Math.min(1, dt * 2.5));
     if (this.haze.getHex() !== before) this.sky.paint(this.haze);
 
@@ -406,7 +450,7 @@ export class World {
     const cx = this.car.position.x;
     const inTunnel = this.mode === 'ride' && this.carAt == null && (this.coaster.userData.tunnels || []).some(t => cx > t.x0 - 1 && cx < t.x1 - 0.5);
     this.light += ((inTunnel ? 0.22 : 1) - this.light) * (this.reducedMotion ? 1 : Math.min(1, dt * 5));
-    this.hemi.intensity = 1.5 * this.light; this.sun.intensity = 2.0 * this.light;
+    this.hemi.intensity = 1.5 * this.light * (this.envLight || 1); this.sun.intensity = 2.0 * this.light * (this.envLight || 1);
     this.renderer.render(this.scene, this.camera);
     if (this.guideDock) this.renderDockedGuide();
     else if (this.guide.parent !== this.scene) { this.scene.add(this.guide); this.guide.rotation.set(0, 0, 0); }
@@ -474,9 +518,11 @@ function skyTexture() {
   const g = c.getContext('2d');
   const hex = n => '#' + n.toString(16).padStart(6, '0');
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const paint = haze => {
+  const sky = { top: PALETTE.skyTop, low: PALETTE.skyLow };
+  const paint = (haze, top, low) => {
+    if (top !== undefined) { sky.top = top; sky.low = low; }
     const grad = g.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, hex(PALETTE.skyTop)); grad.addColorStop(0.55, hex(PALETTE.skyLow)); grad.addColorStop(1, '#' + haze.getHexString());
+    grad.addColorStop(0, hex(sky.top)); grad.addColorStop(0.55, hex(sky.low)); grad.addColorStop(1, '#' + haze.getHexString());
     g.fillStyle = grad; g.fillRect(0, 0, 4, 256); t.needsUpdate = true;
   };
   paint(new THREE.Color(PALETTE.haze));

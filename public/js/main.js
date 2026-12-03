@@ -3,7 +3,7 @@ import { World } from './world.js';
 import { engine } from './audio.js';
 import { renderGrid, beatLabel, lengthWords } from './grid.js';
 import { AVATAR_OPTIONS } from './avatar.js';
-import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE, DYNAMICS, CHORDS, CHORD_IDS, PROGRESSIONS } from './config.js';
+import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE, SCALE_FULL, DYNAMICS, CHORDS, CHORD_IDS, PROGRESSIONS, INSTRUMENTS, MELODY_INSTRUMENTS, VOICES, VOICE_STYLES } from './config.js';
 import { Conversation } from './dialogue.js';
 import { heightAt } from './track.js';
 import * as S from './song.js';
@@ -14,7 +14,7 @@ const world = new World($('world'));
 let P = store.load();
 let screen = 'start', station = null, undoStack = [], future = [], entrySnapshot = null;
 let rideCtx = null, pendingRemix = null, focusKey = null, selectedNote = null, scrubbing = false;
-let triedTempos = new Set();
+let triedTempos = new Set(), triedInstruments = new Set();
 let focusSel = null, chordBar = 0;
 
 const STATIONS = [
@@ -24,13 +24,18 @@ const STATIONS = [
   { id: 'dynamics', num: 4, name: 'Loud & Soft', color: '#B05CC8', ach: 'station-dynamics' },
   { id: 'beat', num: 5, name: 'Beat', color: '#1B91F8', ach: 'station-beat' },
   { id: 'chords', num: 6, name: 'Chords', color: '#2FA37A', ach: 'station-chords' },
-  { id: 'platform', num: 7, name: 'Platform', color: '#1B1540' },
+  { id: 'voices', num: 7, name: 'Voices', color: '#B0703C', ach: 'station-voices' },
+  { id: 'timbre', num: 8, name: 'Timbre', color: '#D9488F', ach: 'station-timbre' },
+  { id: 'platform', num: 9, name: 'Platform', color: '#1B1540' },
 ];
 // Where each station sits along the winding path (distance walked, in world units).
 const spot = st => world.spotS[st.num - 1];
 const isDone = id => !!P.stations[id]?.done;
 const isOpen = st => st.num === 1 || isDone(STATIONS[st.num - 2].id);
 const stationById = id => STATIONS.find(s => s.id === id);
+const has = id => P.achievements.includes(id);
+// After the first ride the melody grid offers all seven note names.
+const gridScale = () => (has('first-ride') ? SCALE_FULL : SCALE);
 
 // ---------- helpers ----------
 function show(name, modeClass = name) {
@@ -104,6 +109,8 @@ function radios(name, legend, list, current, fmtLabel) {
   }).join('')}</div></fieldset>`;
 }
 const sw = o => `<span class="swatch" style="background:${o.color}"></span>${esc(o.label)}`;
+const envLocked = e => !e.available || (e.unlock && !has(e.unlock));
+const envNote = (id, e) => envLocked(e) ? 'Locked. Save three coasters to My coasters to open it (Night Owl badge).' : id === 'meadow' ? 'Trees sway with the beat beside the track.' : id === 'water' ? 'Boats rock with the beat beside the track.' : 'Glowing crystals and lanterns under the stars.';
 function renderSetup() {
   const body = $('setup-body');
   $('setup-step').textContent = `Step ${setupStep} of 3`;
@@ -124,8 +131,8 @@ function renderSetup() {
   } else if (setupStep === 2) {
     $('setup-title').textContent = 'Choose where your coaster runs';
     body.innerHTML = `<div class="big-choice" role="radiogroup" aria-label="Environment">${Object.entries(ENVIRONMENTS).map(([id, e]) => `
-      <label class="choice"><input type="radio" name="env" value="${id}" ${P.env === id ? 'checked' : ''} ${e.available ? '' : 'disabled'}>
-      <span>${esc(e.label)}<small>${id === 'meadow' ? 'Trees sway with the beat beside the track.' : id === 'water' ? 'Boats rock with the beat beside the track.' : 'Unlock by finishing three coasters (coming soon).'}</small></span></label>`).join('')}</div>`;
+      <label class="choice"><input type="radio" name="env" value="${id}" ${P.env === id ? 'checked' : ''} ${envLocked(e) ? 'disabled' : ''}>
+      <span>${esc(e.label)}<small>${envNote(id, e)}</small></span></label>`).join('')}</div>`;
     body.querySelectorAll('input[name=env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); }));
   } else {
     $('setup-title').textContent = 'How do you want to start?';
@@ -141,8 +148,8 @@ $('setup-next').addEventListener('click', () => {
   if (setupStep < 3) { setupStep++; return renderSetup(); }
   const choice = document.querySelector('input[name=start]:checked')?.value || 'scratch';
   P.song = choice === 'demo' ? S.demoSong() : choice === 'remix' ? S.cloneSong(pendingRemix.song) : S.emptySong();
-  if (choice === 'remix') P.song.remixOf = pendingRemix.author?.n || 'a friend';
-  P.song.env = P.env === 'water' ? 'water' : 'meadow';
+  if (choice === 'remix') { P.song.remixOf = pendingRemix.author?.n || 'a friend'; award('remixer'); }
+  P.song.env = ENVIRONMENTS[P.env] && !envLocked(ENVIRONMENTS[P.env]) ? P.env : 'meadow';
   pendingRemix = null; P.created = true; P.stations = {}; P.welcomed = false; save();
   award('first-ticket'); goHub();
 });
@@ -198,6 +205,8 @@ function hubLine(st) {
     tempo: 'Fast & Slow decides how quickly the beats go by. Watch the car and the swaying trees change speed.',
     dynamics: 'Loud & Soft sets how strongly each bar is played. The louder a bar, the busier the park beside it.',
     beat: 'Beat adds a steady clap under your melody. Watch the lamps by the track light up on every clap.',
+    voices: 'Voices adds a bass line and a harmony line made from your chords. Each one gets its own track.',
+    timbre: 'Timbre is the sound of the instrument. Pick one for your melody and the track is rebuilt from new material.',
     chords: 'Chords stacks notes under your melody, bar by bar. Each chord paints its bar\'s first sleeper and tints the sky.',
     platform: 'Your coaster is waiting at the platform. Climb aboard and ride your whole song. You can name it and share it after.',
   }[st.id];
@@ -352,6 +361,23 @@ const SCRIPTS = {
       wait: (t, d) => t === 'chord' && d.loop && 'Every bar has a chord now, and each bar\'s first sleeper shows its notes.' },
     freeStep('Your turn. Try other progressions, or pick chords bar by bar. Press Finish station when it sounds right.'),
   ],
+  voices: () => [
+    { say: 'This is Voices. So far your song has one line, the melody. Here you add two more lines that play along, made from your chords. What changes: every voice you turn on gets its own track, with a partner riding it.', shape: 'stairs', next: 'Show me' },
+    { say: 'The bass plays the lowest notes. Its track runs low, close to the ground, and it still rises for higher notes.', shape: 'short', highlight: '#voice-bass', next: 'OK' },
+    { say: 'Turn the bass on: choose Long notes.', shape: 'long', highlight: '.mini-choice:has(input[name="voice-bass"][value="long"])',
+      wait: (t, d) => t === 'voice' && d.voice === 'bass' && d.style && 'Hear that deep note under each bar? A new low track appeared, and the bass partner is riding it.' },
+    { say: 'Now give the harmony Broken. It plays the notes of each chord one after another.', shape: 'stairs', highlight: '.mini-choice:has(input[name="voice-harmony"][value="broken"])',
+      wait: (t, d) => t === 'voice' && d.voice === 'harmony' && d.style && 'The harmony track weaves around your melody track. Up still means higher, on every track.' },
+    freeStep('Your turn. Try the other styles and listen to how the song fills out. Press Finish station when it sounds right.'),
+  ],
+  timbre: () => [
+    { say: 'This is Timbre. Timbre is the colour of a sound: the same note sounds different on a piano and on a flute. What changes: the material and shape of your melody track. Heights and lengths stay the same.', shape: 'cube', next: 'Show me' },
+    { say: 'Choose Xylophone.', shape: 'short', highlight: '.inst-card:has(input[value="xylophone"])',
+      wait: (t, d) => t === 'instrument' && d.id === 'xylophone' && 'A bright wooden tap. The track turned into separate wooden keys, one for every half beat.' },
+    { say: 'Now choose Piano again to compare.', shape: 'cube', highlight: '.inst-card:has(input[value="piano"])',
+      wait: (t, d) => t === 'instrument' && d.id === 'piano' && 'Round and full. The track is made of solid wooden blocks again.' },
+    freeStep('Your turn. The Harp and the Flute open up with badges: save two coasters for the Harp, and use all seven notes in one melody for the Flute. Press Finish station when you have picked your sound.'),
+  ],
   platform: () => [
     { say: 'Your coaster is ready to board. Give your song a name, or leave it blank.', shape: 'ticket', highlight: '#title', next: 'OK' },
     { say: 'Press Ride my coaster to ride your whole song from the first note to the last.', shape: 'ticket', highlight: '#ride-me',
@@ -367,6 +393,8 @@ const GOALS = {
   pitch: s => [['Place at least 4 notes', s.melody.length >= 4], ['Use at least 3 different notes', new Set(s.melody.map(n => n.midi)).size >= 3], ['Bonus: use all five of C, D, E, G and A', usesAllFive(s)]],
   length: s => [['Make a short note (half a beat)', s.melody.some(n => n.dur <= 0.5)], ['Make a long note (two beats or more)', s.melody.some(n => n.dur >= 2)], ['Leave a rest', hasRest(s)]],
   tempo: () => [['Try a slow tempo (80 or below)', [...triedTempos].some(t => t <= 80)], ['Try a fast tempo (130 or above)', [...triedTempos].some(t => t >= 130)]],
+  voices: s => [['Turn on the bass', !!s.voices.bass], ['Turn on the harmony', !!s.voices.harmony], ['Give the two voices different styles', !!s.voices.bass && !!s.voices.harmony && s.voices.bass !== s.voices.harmony]],
+  timbre: () => [['Listen to at least two instruments', triedInstruments.size >= 2], ['Bonus: unlock the Harp or the Flute', has('second-song') || has('full-scale')]],
   platform: s => [['Name your song (optional)', !!s.title], ['Ride your coaster', !!P.stations.platform?.rode], ['Make a share link', P.achievements.includes('first-share')]],
 };
 const usesAllFive = s => [0, 2, 4, 7, 9].every(pc => s.melody.some(n => n.midi % 12 === pc));
@@ -380,6 +408,7 @@ function fitCol() {
 function openStation(id) {
   station = id; selectedNote = null; world.carAt = null; world.seated = false; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song);
   if (id === 'tempo') triedTempos = new Set([P.song.bpm]);
+  if (id === 'timbre') triedInstruments = new Set([P.song.instrument]);
   const st = stationById(id);
   show('station'); renderNav();
   $('station-title').textContent = `${st.num}. ${st.name}`;
@@ -407,7 +436,7 @@ function renderStation() {
       <button class="btn ghost small-btn" id="clear-mel">Clear all notes</button></div><div id="grid"></div>`;
     body.querySelectorAll('[data-bars]').forEach(b => b.addEventListener('click', () => change(() => S.setBars(song, +b.dataset.bars), `Song is now ${b.dataset.bars} bars long.`)));
     $('clear-mel').addEventListener('click', () => change(() => { song.melody = []; }, 'All notes cleared. The track is flat.'));
-    const g = renderGrid($('grid'), song, { res: 1, colW: fitCol(), focusKey, onCell: ({ midi, beat }) => {
+    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 1, colW: fitCol(), focusKey, onCell: ({ midi, beat }) => {
       focusKey = { midi, beat };
       let result;
       change(() => { result = S.setPitchAt(song, beat, midi); }, null);
@@ -429,7 +458,7 @@ function renderStation() {
       <div id="grid"></div>`;
     body.querySelectorAll('[data-len]').forEach(b => b.addEventListener('click', () => setLen(+b.dataset.len)));
     $('rm-note').addEventListener('click', removeSelected);
-    const g = renderGrid($('grid'), song, { res: 1, colW: fitCol(), selected: sel, focusKey, onCell: ({ midi, beat }) => {
+    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 1, colW: fitCol(), selected: sel, focusKey, onCell: ({ midi, beat }) => {
       focusKey = { midi, beat };
       const hit = S.noteAt(song, beat);
       if (hit && hit.midi === midi) {
@@ -492,6 +521,9 @@ function renderStation() {
       <div class="toolbar" role="group" aria-label="Clap patterns">
         <button class="btn ghost small-btn" data-pat="all">Every beat</button><button class="btn ghost small-btn" data-pat="13">Beats 1 and 3</button>
         <button class="btn ghost small-btn" data-pat="24">Beats 2 and 4</button><button class="btn ghost small-btn" data-pat="none">No claps</button></div>
+      <fieldset class="inline-choice"><legend>Sound</legend>
+        <label class="mini-choice"><input type="radio" name="beat-sound" value="clap" ${song.beatSound !== 'drums' ? 'checked' : ''}><span>Clap</span></label>
+        <label class="mini-choice"><input type="radio" name="beat-sound" value="drums" ${song.beatSound === 'drums' ? 'checked' : ''} ${has('first-ride') ? '' : 'disabled'}><span>Drum kit${has('first-ride') ? '' : ' (locked: ride your coaster once)'}</span></label></fieldset>
       <div class="bar-strip" id="clap-bars">${Array.from({ length: song.bars }, (_, bar) => `<div class="bar-card" role="group" aria-label="Bar ${bar + 1}"><span class="bar-name" aria-hidden="true">Bar ${bar + 1}</span>
         <div class="beats">${[0, 1, 2, 3].map(k => { const b = bar * 4 + k; return `<button class="beat-btn ${k === 0 ? 'strong' : ''}" data-beat="${b}" aria-pressed="${on.has(b)}" aria-label="Bar ${bar + 1}, beat ${k + 1}${k === 0 ? ', strong beat' : ''}">${k + 1}</button>`; }).join('')}</div></div>`).join('')}</div>`;
     body.querySelectorAll('[data-beat]').forEach(btn => btn.addEventListener('click', () => {
@@ -500,6 +532,12 @@ function renderStation() {
       change(() => { song.claps = was ? song.claps.filter(x => x !== b) : [...song.claps, b].sort((x, y) => x - y); }, `Clap ${was ? 'off' : 'on'}: bar ${Math.floor(b / 4) + 1}, beat ${b % 4 + 1}.`);
       if (!was) engine.loadClap().then(() => engine.playClap(0, b % 4 ? 0.5 : 0.75));
       dock.emit('clap', { beat: b, on: !was });
+    }));
+    body.querySelectorAll('input[name=beat-sound]').forEach(r => r.addEventListener('change', () => {
+      focusSel = `input[name=beat-sound][value=${r.value}]`;
+      const load = r.value === 'drums' ? engine.loadDrums() : engine.loadClap();
+      change(() => { song.beatSound = r.value; }, r.value === 'drums' ? 'Drum kit: a kick drum on beats 1 and 3, a snare on 2 and 4.' : 'Clap.');
+      load.then(() => engine.playBeat(0, 0, 0.7, r.value));
     }));
     body.querySelectorAll('[data-pat]').forEach(btn => btn.addEventListener('click', () => {
       const keep = { all: () => true, 13: k => k % 2 === 0, 24: k => k % 2 === 1, none: () => false }[btn.dataset.pat];
@@ -537,6 +575,39 @@ function renderStation() {
       focusSel = `[data-prog="${pr.id}"]`; renderStation(); dock.emit('chord', { loop: true, prog: pr.id });
     }));
     $('chord-clear').addEventListener('click', () => change(() => { song.chords = song.chords.map(() => ''); }, 'All chords cleared.'));
+  }
+  if (id === 'voices') {
+    const withChords = song.chords.filter(Boolean).length;
+    const card = v => `<fieldset class="voice-card" id="voice-${v}"><legend><span class="swatch" style="background:${VOICES[v].color}"></span>${VOICES[v].label}</legend>
+      <p class="small">${VOICES[v].detail}.</p>
+      <div class="choice-row">${[['', 'Off', 'not playing'], ...Object.entries(VOICE_STYLES).map(([k, o]) => [k, o.label, o.detail])].map(([k, label, detail]) =>
+        `<label class="mini-choice"><input type="radio" name="voice-${v}" value="${k}" ${song.voices[v] === k ? 'checked' : ''}><span>${label}<small>${detail}</small></span></label>`).join('')}</div></fieldset>`;
+    body.innerHTML = `<p class="small">Each voice plays along with your melody, using the notes of your chords. A voice you turn on gets its own track, with a partner riding it. ${withChords ? `${withChords} of ${song.bars} bars have a chord; bars without one stay quiet.` : ''}</p>
+      ${withChords ? '' : `<div class="notice" id="voice-nochords"><p>Your song has no chords yet, so the voices have nothing to play.</p><button class="btn ghost small-btn" id="voice-fill">Use the chords C, G, Am, F</button></div>`}
+      <div class="voice-grid">${card('bass')}${card('harmony')}</div>`;
+    $('voice-fill')?.addEventListener('click', () => { focusSel = 'input[name=voice-bass][value=long]'; change(() => { song.chords = song.chords.map((_, i) => ['C', 'G', 'Am', 'F'][i % 4]); }, 'Chords set to C, G, A minor, F.'); });
+    body.querySelectorAll('input[name^=voice-]').forEach(r => r.addEventListener('change', () => {
+      const v = r.name.slice(6), style = r.value;
+      focusSel = `input[name=${r.name}][value="${style}"]`;
+      engine.loadInstrument(VOICES[v].instrument);
+      change(() => { song.voices = { ...song.voices, [v]: style }; }, style ? `${VOICES[v].label}: ${VOICE_STYLES[style].label}. Its track runs ${v === 'bass' ? 'low, near the ground' : 'beside your melody track'}.` : `${VOICES[v].label} off. Its track is gone.`);
+      dock.emit('voice', { voice: v, style });
+    }));
+  }
+  if (id === 'timbre') {
+    body.innerHTML = `<p class="small">Timbre is the colour of a sound. The same notes sound different on each instrument, and the melody track is rebuilt from a different material. Heights and lengths never change here.</p>
+      <div class="inst-grid" role="radiogroup" aria-label="Melody instrument">${MELODY_INSTRUMENTS.map(k => {
+        const inst = INSTRUMENTS[k], locked = inst.unlock && !has(inst.unlock), ach = store.ACHIEVEMENTS.find(a => a.id === inst.unlock);
+        return `<label class="inst-card ${locked ? 'locked' : ''}"><input type="radio" name="inst" value="${k}" ${song.instrument === k ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+          <span><b>${inst.label}</b><small>Track: ${inst.track}</small>${locked ? `<small class="lock">Locked. ${esc(ach?.how || '')}</small>` : ''}</span></label>`;
+      }).join('')}</div>`;
+    body.querySelectorAll('input[name=inst]').forEach(r => r.addEventListener('change', async () => {
+      const k = r.value; focusSel = `input[name=inst][value=${k}]`; triedInstruments.add(k);
+      await engine.loadInstrument(k);
+      change(() => { song.instrument = k; }, `${INSTRUMENTS[k].label}. The track is now ${INSTRUMENTS[k].track.toLowerCase()}.`);
+      [60, 64, 67].forEach((m, i) => engine.playNote(m, 0.4, engine.ctx.currentTime + i * 0.18, k, 0.8));
+      dock.emit('instrument', { id: k });
+    }));
   }
   if (focusSel) { body.querySelector(focusSel)?.focus(); focusSel = null; }
   dock.relight();
@@ -595,13 +666,14 @@ function startOnEdit() { if (!waitForEdit) return; waitForEdit = false; if (!eng
 function afterChange(msg) {
   save(); refreshWorldSong(); engine.setSong(P.song); startOnEdit();
   if (P.song.melody.length && S.silentBars(P.song).some(Boolean)) award('silent-tunnel');
+  if ([0, 2, 4, 5, 7, 9, 11].every(pc => P.song.melody.some(n => n.midi % 12 === pc))) award('full-scale');
   if (selectedNote && !P.song.melody.includes(selectedNote)) selectedNote = null;
   if (msg) announce(msg);
   renderStation();
 }
 // Undo keeps every layer a station can change.
-const snap = () => JSON.stringify({ m: P.song.melody, b: P.song.bars, d: P.song.dyn, k: P.song.claps, c: P.song.chords, t: P.song.bpm });
-function restore(state) { const s = JSON.parse(state); engine.retime(); Object.assign(P.song, { melody: s.m, bars: s.b, dyn: s.d, claps: s.k, chords: s.c, bpm: s.t }); selectedNote = null; }
+const snap = () => JSON.stringify({ m: P.song.melody, b: P.song.bars, d: P.song.dyn, k: P.song.claps, c: P.song.chords, t: P.song.bpm, v: P.song.voices, i: P.song.instrument, s: P.song.beatSound });
+function restore(state) { const s = JSON.parse(state); engine.retime(); Object.assign(P.song, { melody: s.m, bars: s.b, dyn: s.d, claps: s.k, chords: s.c, bpm: s.t, voices: s.v, instrument: s.i, beatSound: s.s }); selectedNote = null; }
 $('st-undo').addEventListener('click', () => { if (!undoStack.length) return; future.push(snap()); restore(undoStack.pop()); afterChange('Undone.'); });
 $('st-redo').addEventListener('click', () => { if (!future.length) return; undoStack.push(snap()); restore(future.pop()); afterChange('Redone.'); });
 $('st-reset').addEventListener('click', () => dialog('Reset this station?', '<p>Your song goes back to how it was when you came into this station.</p>', [
@@ -652,6 +724,9 @@ function keepCoaster() {
   const copy = S.cloneSong(P.song); copy.saved = new Date().toISOString();
   P.coasters = [copy, ...P.coasters].slice(0, 10); save();
   toast(`Saved “${copy.title || 'Untitled'}” to My coasters (${P.coasters.length} of 10).`);
+  P.savedCount = (P.savedCount || 0) + 1; save();
+  if (P.savedCount >= 2) award('second-song');
+  if (P.savedCount >= 3) award('night-owl');
 }
 
 // ---------- ride ----------
@@ -663,7 +738,7 @@ function startRide(song, { share, author }) {
   show('ride', share ? 'share' : 'ride'); document.body.classList.add('mode-ride');
   $('ride-sign').hidden = !share; $('ride-play').hidden = !share;
   $('ride-title').textContent = song.title || 'Untitled';
-  $('ride-by').textContent = share ? `Made by ${author?.n || 'a Tuneland rider'}` : '';
+  $('ride-by').textContent = share ? `Made by ${author?.n || 'a Tuneland rider'}${song.remixOf ? `, remixing a coaster by ${song.remixOf}` : ''}` : '';
   syncRideView();
   if (share) { $('ride-play').focus(); $('ride-pause').disabled = true; }
   else { $('ride-pause').disabled = false; engine.play(0); $('ride-pause').focus(); }
@@ -760,7 +835,7 @@ function buildYourOwn() {
 function leaveShare() {
   window.history.replaceState(null, '', location.pathname);
   engine.stop();
-  if (P.created && pendingRemix) { P.song = S.cloneSong(pendingRemix.song); P.song.remixOf = pendingRemix.author?.n || 'a friend'; P.stations = {}; pendingRemix = null; save(); return goHub(); }
+  if (P.created && pendingRemix) { P.song = S.cloneSong(pendingRemix.song); P.song.remixOf = pendingRemix.author?.n || 'a friend'; if (envLocked(ENVIRONMENTS[P.song.env] || {})) P.song.env = 'meadow'; P.stations = {}; pendingRemix = null; save(); award('remixer'); return goHub(); }
   if (P.created) return goHub();
   startSetup();
 }
@@ -778,6 +853,12 @@ const BADGE_ICON = {
   'into-the-blue': '<circle cx="32" cy="32" r="20" fill="#9FB4FF" stroke="#1B1540" stroke-width="3"/><path d="M22 36q10 8 20 0" fill="none" stroke="#1B1540" stroke-width="3"/>',
   'all-five': ['#E4505D', '#F08A2C', '#E8B923', '#2FA37A', '#4B78DB'].map((c, i) => `<rect x="${6 + i * 11}" y="${18 + (i % 2) * 10}" width="9" height="22" fill="${c}" stroke="#1B1540" stroke-width="2"/>`).join(''),
   'first-ride': '<path d="M4 46c10 0 10-26 22-26s12 26 34 26" fill="none" stroke="#1B1540" stroke-width="4"/><rect x="20" y="10" width="16" height="10" rx="2" fill="#1F63F2" stroke="#1B1540" stroke-width="3"/>',
+  'station-voices': '<path d="M4 50h56" stroke="#7A5232" stroke-width="6"/><path d="M4 34c12-10 20 10 30 0s18-10 26 0" fill="none" stroke="#E36FA8" stroke-width="5"/><path d="M4 18h56" stroke="#1B1540" stroke-width="4"/>',
+  'station-timbre': '<rect x="8" y="14" width="10" height="36" fill="#C8925A" stroke="#1B1540" stroke-width="3"/><rect x="27" y="20" width="10" height="30" fill="#A0522D" stroke="#1B1540" stroke-width="3"/><rect x="46" y="10" width="10" height="44" rx="5" fill="#BFE6FF" stroke="#1B1540" stroke-width="3"/>',
+  'second-song': '<path d="M14 54L30 8M30 8c14 6 20 20 20 46" fill="none" stroke="#C99A2E" stroke-width="4"/>' + [0, 1, 2, 3].map(i => `<path d="M${22 + i * 6} ${30 - i * 4}V54" stroke="#F2D27A" stroke-width="2"/>`).join(''),
+  'night-owl': '<rect x="6" y="6" width="52" height="52" rx="8" fill="#2B2275" stroke="#1B1540" stroke-width="3"/><path d="M40 16a12 12 0 1 0 8 22a14 14 0 0 1-8-22z" fill="#FFD23A"/><circle cx="18" cy="20" r="2" fill="#fff"/><circle cx="26" cy="44" r="2" fill="#fff"/>',
+  'full-scale': ['#E4505D', '#F08A2C', '#E8B923', '#9B6BD6', '#2FA37A', '#4B78DB', '#7D8799'].map((c, i) => `<rect x="${4 + i * 8}" y="${44 - i * 5}" width="7" height="${10 + i * 5}" fill="${c}" stroke="#1B1540" stroke-width="2"/>`).join(''),
+  'remixer': '<path d="M14 24a18 18 0 0 1 32-6M50 40a18 18 0 0 1-32 6" fill="none" stroke="#1B1540" stroke-width="4"/><path d="M46 8v10H36M18 56V46h10" fill="none" stroke="#D9488F" stroke-width="4"/>',
   'first-share': '<circle cx="16" cy="32" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><circle cx="48" cy="16" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><circle cx="48" cy="48" r="7" fill="#2FA37A" stroke="#1B1540" stroke-width="3"/><path d="M22 29l20-10M22 35l20 10" stroke="#1B1540" stroke-width="3"/>',
 };
 function openBadges() {
@@ -799,6 +880,7 @@ function openMenu() {
     <h3>Settings</h3>
     <label class="switch"><input type="checkbox" id="set-rm" ${P.settings.reducedMotion ? 'checked' : ''}> Reduce motion (rides use the side view)</label>
     <label class="switch"><input type="checkbox" id="set-mute" ${P.settings.muted ? 'checked' : ''}> Mute sound</label>
+    <fieldset class="inline-choice"><legend>Where your coaster runs</legend>${Object.entries(ENVIRONMENTS).map(([id, e]) => `<label class="mini-choice"><input type="radio" name="menu-env" value="${id}" ${P.song.env === id ? 'checked' : ''} ${envLocked(e) ? 'disabled' : ''}><span>${esc(e.label)}${envLocked(e) ? ' (locked: save three coasters)' : ''}</span></label>`).join('')}</fieldset>
     <h3>My coasters</h3>${mine}
     <h3>Save code</h3><p class="small">Your progress is saved in this browser. Copy this code to keep a backup or move to another device.</p>
     <textarea id="code-out" class="code-box" readonly aria-label="Your save code">${esc(store.saveCode(P))}</textarea>
@@ -808,6 +890,7 @@ function openMenu() {
   [{ label: 'Close', primary: true }]);
   $('set-rm').addEventListener('change', e => { P.settings.reducedMotion = e.target.checked; world.reducedMotion = e.target.checked; document.body.classList.toggle('reduced-motion', e.target.checked); if (e.target.checked && world.mode === 'ride') { world.mode = 'side'; syncViewBtn(); } save(); });
   $('set-mute').addEventListener('change', e => { P.settings.muted = e.target.checked; engine.setMuted(e.target.checked); syncSoundBtn(); save(); });
+  d.querySelectorAll('input[name=menu-env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); if (station) engine.setSong(P.song); toast(`Your coaster now runs in: ${ENVIRONMENTS[r.value].label}.`); }));
   $('code-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('code-out').value); toast('Save code copied.'); } catch { $('code-out').select(); } });
   $('code-load').addEventListener('click', () => { try { P = store.restoreCode($('code-in').value); save(); d.close(); toast('Progress restored.'); goHub(); } catch (err) { toast(err.message || 'That code did not work.'); } });
   $('start-over').addEventListener('click', () => dialog('Start over?', '<p>This clears your rider, song and badges in this browser. Copy your save code first if you want to keep them.</p>', [

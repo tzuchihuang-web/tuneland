@@ -5,8 +5,9 @@ import { totalBeats } from './song.js';
 
 const ROW_H = 24;
 
-export function renderGrid(root, song, { res, colW, selected, onCell, focusKey }) {
-  const rows = [...SCALE].reverse();
+export function renderGrid(root, song, opts) {
+  const { res, colW, selected, onCell, focusKey } = opts;
+  const rows = [...(opts.scale || SCALE)].reverse();
   const cols = Math.round(totalBeats(song) / res);
   root.innerHTML = '';
   const wrap = el('div', 'grid-wrap');
@@ -75,7 +76,7 @@ export function renderGrid(root, song, { res, colW, selected, onCell, focusKey }
   wrap.append(labels, scroll);
   root.append(wrap);
   const legend = el('p', 'legend');
-  legend.textContent = 'Each note has its own colour and symbol: C ■, D ●, E ▲, G ✚, A ◆. Higher rows are higher notes.';
+  legend.textContent = (opts.scale || SCALE).length > SCALE.length ? 'Each note has its own colour and symbol: C ■, D ●, E ▲, F ✱, G ✚, A ◆, B ▼. Higher rows are higher notes.' : 'Each note has its own colour and symbol: C ■, D ●, E ▲, G ✚, A ◆. Higher rows are higher notes.';
   root.append(legend);
   return { focusCell: (midi, beat) => { const r = rows.indexOf(midi), c = Math.round(beat / res); const b = cells[r * cols + c]; if (b) { cells.forEach(x => { x.tabIndex = -1; }); b.tabIndex = 0; b.focus(); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } } };
 }

@@ -1,6 +1,6 @@
 // Music engine: sampled instruments + a beat clock. The audio clock is the single source of time.
 import { INSTRUMENTS, DYNAMICS, CHORDS, BEATS_PER_BAR } from './config.js';
-import { totalBeats } from './song.js';
+import { totalBeats, voiceNotes } from './song.js';
 
 export class Engine {
   constructor() {
@@ -35,6 +35,34 @@ export class Engine {
   async loadClap() {
     await this.unlock();
     if (!this.clap) { const r = await fetch('audio/perc/clap.mp3'); this.clap = await this.ctx.decodeAudioData(await r.arrayBuffer()); }
+  }
+  // Drum kit (unlocked by First Ride): a kick drum on beats 1 and 3, a snare on 2 and 4.
+  async loadDrums() {
+    await this.unlock();
+    if (!this.kick) {
+      const get = async f => this.ctx.decodeAudioData(await (await fetch(`audio/perc/${f}.mp3`)).arrayBuffer());
+      [this.kick, this.snare] = await Promise.all([get('kick'), get('snare')]);
+    }
+  }
+  playBeat(beat, when, gain, sound = 'clap') {
+    if (sound === 'drums' && this.kick) return this.playBuffer(beat % 2 === 0 ? this.kick : this.snare, when, gain * 1.1);
+    this.playClap(when, gain);
+  }
+  playBuffer(buf, when = 0, gain = 0.6) {
+    if (!buf || !this.ctx) return;
+    const src = this.ctx.createBufferSource(); src.buffer = buf;
+    const g = this.ctx.createGain(); g.gain.value = gain; src.connect(g); g.connect(this.master);
+    src.start(Math.max(when, this.ctx.currentTime));
+    const voice = { src, g }; this.voices.add(voice); src.onended = () => { this.voices.delete(voice); g.disconnect(); };
+  }
+  // Everything a song needs before it can play.
+  async loadFor(song) {
+    const jobs = [this.loadInstrument(song.instrument)];
+    if (song.chords?.some(Boolean)) jobs.push(this.loadInstrument('piano'));
+    if (song.voices?.bass) jobs.push(this.loadInstrument('bass'));
+    if (song.voices?.harmony) jobs.push(this.loadInstrument('harp'));
+    if (song.claps?.length) jobs.push(song.beatSound === 'drums' ? this.loadDrums() : this.loadClap());
+    await Promise.all(jobs);
   }
 
   setMuted(m) { this.muted = m; if (this.master) this.master.gain.setTargetAtTime(m ? 0 : this.volume, this.ctx.currentTime, 0.03); }
@@ -80,9 +108,7 @@ export class Engine {
   rawBeat() { return this.playing ? this.anchorBeat + (this.ctx.currentTime - this.anchorTime) * this.song.bpm / 60 : this.anchorBeat; }
 
   async play(fromBeat = null) {
-    await this.unlock(); await this.loadInstrument(this.song.instrument);
-    if (this.song.chords?.some(Boolean)) await this.loadInstrument('piano');
-    if (this.song.claps?.length) await this.loadClap();
+    await this.unlock(); await this.loadFor(this.song);
     if (fromBeat !== null) this.anchorBeat = fromBeat;
     this.anchorTime = this.ctx.currentTime + 0.05; this.scheduledUntil = this.anchorBeat; this.playing = true;
     clearInterval(this.timer); this.timer = setInterval(() => this.schedule(), 25); this.schedule();
@@ -116,7 +142,14 @@ export class Engine {
       // Beat layer: claps, a little stronger on the first beat of each bar.
       for (const k of song.claps || []) {
         const s = lap + k;
-        if (s >= from && s < to) this.playClap(at(s), (k % BEATS_PER_BAR === 0 ? 0.75 : 0.5) * Math.max(0.6, level(k)));
+        if (s >= from && s < to) this.playBeat(k, at(s), (k % BEATS_PER_BAR === 0 ? 0.75 : 0.5) * Math.max(0.6, level(k)), song.beatSound);
+      }
+      // Voices: bass on double bass, harmony on harp, both made from the chords.
+      for (const [voice, inst, gain] of [['bass', 'bass', 0.6], ['harmony', 'harp', 0.34]]) {
+        for (const n of voiceNotes(song, voice)) {
+          const s = lap + n.start;
+          if (s >= from && s < to) this.playNote(n.midi, n.dur * spb * 0.95, at(s), inst, gain * level(n.start));
+        }
       }
       // Chords: held under the melody for the whole bar.
       (song.chords || []).forEach((id, bar) => {

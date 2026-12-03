@@ -1,29 +1,36 @@
 // Builds the coaster from music data. Forward (x) = beats, height (y) = pitch.
 import * as THREE from '../vendor/three.module.js';
-import { BEAT_LEN, SEMITONE_H, BASE_PITCH, TRACK_BASE, BEATS_PER_BAR, PALETTE, pitchStyle, CHORDS } from './config.js';
-import { totalBeats, silentBars } from './song.js';
+import { BEAT_LEN, SEMITONE_H, BASE_PITCH, TRACK_BASE, BEATS_PER_BAR, PALETTE, pitchStyle, CHORDS, VOICES } from './config.js';
+import { totalBeats, silentBars, voiceNotes } from './song.js';
 
 export const pitchY = midi => TRACK_BASE + (midi - BASE_PITCH) * SEMITONE_H;
 const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 
 // Height of the rail at a beat. The climb to a new note finishes exactly at the note's onset,
 // so you reach the new height when you hear the new note. Rests hold the previous height.
-export function heightAt(song, beat) {
-  const mel = song.melody;
-  if (!mel.length) return pitchY(BASE_PITCH);
+export function heightAt(song, beat) { return heightOf(song.melody, beat, pitchY); }
+// Same rule for any line of notes (melody or a voice), with its own pitch-to-height mapping.
+export function heightOf(mel, beat, yOf) {
+  if (!mel.length) return yOf(BASE_PITCH);
   let idx = -1;
   for (let i = 0; i < mel.length; i++) if (mel[i].start <= beat + 1e-6) idx = i;
   const cur = idx >= 0 ? mel[idx] : null;
   const next = mel[idx + 1];
-  const curY = cur ? pitchY(cur.midi) : pitchY(mel[0].midi);
+  const curY = cur ? yOf(cur.midi) : yOf(mel[0].midi);
   if (next) {
     const gapBefore = cur ? next.start - cur.start : next.start;
     const ramp = Math.min(0.4, gapBefore * 0.6);
     const t0 = next.start - ramp;
-    if (beat > t0) return curY + (pitchY(next.midi) - curY) * smooth((beat - t0) / ramp);
+    if (beat > t0) return curY + (yOf(next.midi) - curY) * smooth((beat - t0) / ramp);
   }
   return curY;
 }
+// Voices sit on their own tracks: the bass low over the ground (same up = higher rule, on a compact scale),
+// the harmony on the melody's own scale so the two lines weave around each other.
+export const VOICE_TRACK = {
+  bass: { z: -4.6, y: m => 0.5 + (m - 28) * 0.12 },
+  harmony: { z: 3.8, y: pitchY },
+};
 
 export function pointAt(song, beat) { return new THREE.Vector3(beat * BEAT_LEN, heightAt(song, beat), 0); }
 export function tangentAt(song, beat) {
@@ -53,6 +60,42 @@ function symbolTexture(midi) {
   symbolCache.set(st.symbol, t); return t;
 }
 
+const TRACK_LOOK = {
+  piano: { plank: [0xc8925a, 0xb57f4b], rail: 0x1b1540, thick: 0.36, width: 1.8 },
+  xylophone: { plank: [0xa0522d, 0xb8693c], rail: 0x1b1540, thick: 0.22, width: 2.2, keys: true },
+  harp: { plank: [0xe8c15a], rail: 0xc99a2e, thick: 0.1, width: 1.5, strings: true },
+  flute: { plank: [0xd9dde6], rail: 0x8a93a8, thick: 0.14, width: 1.7, tube: true },
+};
+
+// Voices station (its one feature): each voice gets its own track, with a partner riding it.
+export function buildVoiceTrack(song, voice) {
+  const notes = voiceNotes(song, voice); if (!notes.length) return null;
+  const vt = VOICE_TRACK[voice], len = totalBeats(song), steps = Math.round(len / STEP);
+  const g = new THREE.Group(); g.name = 'voice-' + voice;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), color = new THREE.Color();
+  const bed = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), steps);
+  const rail = instanced(new THREE.MeshLambertMaterial({ color: 0x1b1540 }), steps);
+  const at = b => new THREE.Vector3(b * BEAT_LEN, heightOf(notes, b, vt.y), vt.z);
+  const base = new THREE.Color(VOICES[voice].color);
+  for (let i = 0; i < steps; i++) {
+    const b0 = i * STEP, a = at(b0), c = at(b0 + STEP), mid = a.clone().add(c).multiplyScalar(0.5);
+    const dir = c.clone().sub(a); const L = dir.length(); q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.normalize());
+    const sounding = notes.some(n => b0 + STEP / 2 >= n.start && b0 + STEP / 2 < n.start + n.dur);
+    m4.compose(mid.clone().add(new THREE.Vector3(0, -0.1, 0)), q, s.set(L + 0.02, 0.18, 0.8)); bed.setMatrixAt(i, m4);
+    bed.setColorAt(i, sounding ? base : color.copy(base).lerp(new THREE.Color(0xffffff), 0.6));
+    m4.compose(mid.clone().add(new THREE.Vector3(0, 0.02, 0)), q, s.set(L + 0.02, 0.1, 0.12)); rail.setMatrixAt(i, m4);
+  }
+  bed.instanceColor.needsUpdate = true;
+  // Posts down to the ground every bar.
+  for (let bar = 0; bar <= song.bars; bar++) {
+    const p = at(Math.min(len - 0.01, bar * BEATS_PER_BAR));
+    const post = new THREE.Mesh(box, new THREE.MeshLambertMaterial({ color: PALETTE.pillar })); post.scale.set(0.3, p.y, 0.3); post.position.set(p.x, p.y / 2 - 0.2, vt.z); g.add(post);
+  }
+  g.add(bed, rail);
+  g.userData = { notes, at };
+  return g;
+}
+
 export function buildTrack(song) {
   const group = new THREE.Group(); group.name = 'track';
   const len = totalBeats(song);
@@ -60,8 +103,14 @@ export function buildTrack(song) {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
 
-  const planks = instanced(new THREE.MeshLambertMaterial({ color: PALETTE.plank }), steps);
-  const rails = instanced(new THREE.MeshLambertMaterial({ color: PALETTE.rail }), steps * 2);
+  // Timbre station (its one feature): the instrument decides what the melody track is made of.
+  const look = TRACK_LOOK[song.instrument] || TRACK_LOOK.piano;
+  const planks = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), steps);
+  const rails = instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps * 2);
+  const tube = look.tube ? instanced(new THREE.MeshLambertMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.32, depthWrite: false }), steps * 3) : null;
+  if (tube) { tube.castShadow = false; tube.renderOrder = 2; }
+  const cable = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps) : null;
+  const strings = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: 0xf2d27a }), Math.ceil(len * 2) + 1) : null;
   const strip = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), steps);
   const color = new THREE.Color();
 
@@ -72,7 +121,14 @@ export function buildTrack(song) {
     const dir = c.clone().sub(a); const segLen = dir.length(); dir.normalize();
     q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir);
     // plank (track bed)
-    m4.compose(mid.clone().add(new THREE.Vector3(0, -0.12, 0)), q, s.set(segLen + 0.02, 0.22, 1.7)); planks.setMatrixAt(i, m4);
+    const gap = look.keys && i % 4 === 3; // xylophone: a gap after every key (half a beat)
+    m4.compose(mid.clone().add(new THREE.Vector3(0, -0.12 - (look.thick - 0.22) / 2, 0)), q, s.set(gap ? 0.0001 : segLen + 0.02, look.thick, look.width)); planks.setMatrixAt(i, m4);
+    planks.setColorAt(i, color.set(look.plank[Math.floor(b0 / (look.keys ? 0.5 : 1)) % look.plank.length]));
+    if (tube) {
+      m4.compose(mid.clone().add(new THREE.Vector3(0, 1.55, 0)), q, s.set(segLen + 0.02, 0.08, 2.2)); tube.setMatrixAt(i * 3, m4);
+      for (let r = 0; r < 2; r++) { m4.compose(mid.clone().add(new THREE.Vector3(0, 0.7, r ? 1.1 : -1.1)), q, s.set(segLen + 0.02, 1.7, 0.08)); tube.setMatrixAt(i * 3 + 1 + r, m4); }
+    }
+    if (cable) { m4.compose(mid.clone().add(new THREE.Vector3(0, 3.2, 0)), q, s.set(segLen + 0.02, 0.12, 0.12)); cable.setMatrixAt(i, m4); }
     // two rails
     for (let r = 0; r < 2; r++) {
       p.copy(mid).add(new THREE.Vector3(0, 0.05, r ? 0.62 : -0.62));
@@ -83,8 +139,17 @@ export function buildTrack(song) {
     m4.compose(mid.clone().add(new THREE.Vector3(0, 0.0, 0)), q, s.set(segLen + 0.01, 0.06, 0.7)); strip.setMatrixAt(i, m4);
     color.set(note ? pitchStyle(note.midi).color : PALETTE.restStrip); strip.setColorAt(i, color);
   }
-  strip.instanceColor.needsUpdate = true;
+  strip.instanceColor.needsUpdate = true; planks.instanceColor.needsUpdate = true;
   group.add(planks, rails, strip);
+  if (tube) group.add(tube);
+  if (cable) {
+    // Harp: the rail hangs from a golden cable on thin strings, one every half beat.
+    for (let k = 0; k <= len * 2; k++) {
+      const a = pointAt(song, Math.min(len, k / 2));
+      for (const z of [0]) { m4.compose(a.clone().add(new THREE.Vector3(0, 1.65, z)), q.identity(), s.set(0.06, 3.1, 0.06)); strings.setMatrixAt(k, m4); }
+    }
+    group.add(cable, strings);
+  }
 
   // Sleepers on every beat (the meter), heavier on the first beat of each bar.
   // Beat station (its one feature): a clap puts a lamp beside the track that lights on the clap.
