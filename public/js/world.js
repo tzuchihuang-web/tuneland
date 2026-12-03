@@ -1,6 +1,6 @@
 // The 3D world: meadow, park path with station booths, and the player's coaster.
 import * as THREE from '../vendor/three.module.js';
-import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE } from './config.js';
+import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS } from './config.js';
 import { buildTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide } from './avatar.js';
 import { totalBeats } from './song.js';
@@ -37,7 +37,7 @@ export class World {
     this.buildPark();
     this.car = buildCar(); this.scene.add(this.car);
     this.rider = null; this.walker = null;
-    this.guide = buildGuide(); this.scene.add(this.guide);
+    this.guide = buildGuide(); this.scene.add(this.guide); this.trees = []; this.critters = [];
     this.walkS = 0; this.walkTarget = null; this.boarding = null; this.seated = false; this.carAt = 0;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -179,10 +179,10 @@ export class World {
     this.buildLift(song);
     disposeGroup(this.decor); this.scene.remove(this.decor);
     this.decor = new THREE.Group(); this.scene.add(this.decor);
-    this.trees = [];
+    this.trees = []; this.critters = [];
     const water = this.env === 'water';
-    // Loud & Soft (its one feature): each bar's level decides how many trees (or boats) stand beside it.
-    // Soft = none, medium = 1, loud = 5. Nothing else in the scenery follows the music.
+    // Loud & Soft: each bar's level decides how busy the park is beside it.
+    // Soft = no trees (or boats), medium = 1, loud = 5 plus rabbits (or fish) that hop on the beat.
     const spots = [[2, 6.5], [1, -6.5], [3, 9.5], [0.5, -9.5], [2.5, 12.5], [1.5, -12.5]];
     for (let bar = 0; bar < song.bars; bar++) {
       const level = song.dyn?.[bar] || 2, count = [0, 0, 1, 5][level];
@@ -190,6 +190,10 @@ export class World {
         const [dx, z] = spots[k];
         const t = water ? this.boat() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
         this.decor.add(t); this.trees.push(t);
+      }
+      if (level === 3) for (const z of [4.6, -4.8]) {
+        const cr = water ? this.fish() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
+        this.decor.add(cr); this.critters.push(cr);
       }
     }
   }
@@ -202,6 +206,21 @@ export class World {
     const sail = new THREE.Mesh(box, lambert(0xff8fc7)); sail.scale.set(1.3, 1.9, 0.08); sail.position.set(0.7, 2.1, 0); sail.castShadow = true;
     pivot.add(hull, keel, mast, sail); g.userData.pivot = pivot; g.userData.sail = sail; return g;
   }
+  rabbit() {
+    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+    const b = new THREE.Mesh(box, lambert(0xfffdf6)); b.scale.set(0.7, 0.5, 0.45); b.position.y = 0.3; b.castShadow = true;
+    const h = new THREE.Mesh(box, lambert(0xfffdf6)); h.scale.set(0.35, 0.35, 0.35); h.position.set(0.4, 0.6, 0);
+    const e1 = new THREE.Mesh(box, lambert(0xffb8dc)); e1.scale.set(0.08, 0.35, 0.1); e1.position.set(0.38, 0.92, 0.1);
+    const e2 = e1.clone(); e2.position.z = -0.1;
+    body.add(b, h, e1, e2); g.userData.body = body; return g;
+  }
+  fish() {
+    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+    const b = new THREE.Mesh(box, lambert(0xffd23a)); b.scale.set(0.7, 0.35, 0.25); b.position.y = 0.2;
+    const tail = new THREE.Mesh(box, lambert(0xff8fc7)); tail.scale.set(0.25, 0.35, 0.1); tail.position.set(-0.45, 0.2, 0);
+    body.add(b, tail); g.userData.body = body; return g;
+  }
+
   tree() {
     const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
     const trunk = new THREE.Mesh(box, lambert(PALETTE.trunk)); trunk.scale.set(0.6, 2.4, 0.6); trunk.position.y = 1.2; trunk.castShadow = true;
@@ -272,11 +291,22 @@ export class World {
       this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), t);
     }
 
+    // Fast & Slow: trees (and boats) sway once per beat, so a faster tempo means a faster sway.
+    const amp = this.reducedMotion ? 0.03 : 0.09;
+    for (const tr of this.trees) tr.userData.pivot.rotation.z = amp * Math.sin(Math.PI * beat);
+    // Loud & Soft: in loud bars, rabbits hop (fish jump) on every beat.
+    for (const cr of this.critters) cr.userData.body.position.y = this.reducedMotion ? 0 : Math.abs(Math.sin(Math.PI * beat)) * 0.6;
     // Beat station lamps: each one lights when its clap sounds.
     for (const l of this.coaster.userData.lamps || []) {
       const on = beat >= l.beat && beat < l.beat + 0.35;
       l.mat.emissive.setHex(on ? 0xffc21a : 0x000000);
     }
+
+    // Chords: the haze low in the sky follows the chord now playing. Bright chords warm it, gentle (minor) ones cool it.
+    const ch = CHORDS[song.chords?.[Math.floor(b / BEATS_PER_BAR)]];
+    const hazeTarget = new THREE.Color(!ch || this.mode === 'hub' ? PALETTE.haze : ch.mood === 'bright' ? 0xffc98a : 0x9fb4ff);
+    const before = this.haze.getHex(); this.haze.lerp(hazeTarget, this.reducedMotion ? 1 : Math.min(1, dt * 2.5));
+    if (this.haze.getHex() !== before) this.sky.paint(this.haze);
 
     // Walker + guide in the park, on the winding path.
     if (this.walker) {
@@ -368,6 +398,10 @@ export class World {
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
     if (this.mode === 'portrait' && this.walker) {
       const w = this.walker.position; pos.set(w.x + 0.6, 2.2, w.z + 5.5); look.set(w.x + 0.6, 1.1, w.z);
+    } else if (this.mode === 'hub' && this.overview) {
+      // Pull back to show the whole coaster behind the park.
+      const span = len * BEAT_LEN, cx = span / 2;
+      pos.set(cx, 26 + span * 0.12, 62 + span * 0.25); look.set(cx, 3, 4);
     } else if (this.mode === 'hub') {
       const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding || this.flight ? this.walker.position.y * (this.flight ? 0.5 : 1) : 0) : this.pathPoint(this.walkS);
       pos.set(w.x + 2, 9 + w.y, w.z + 15); look.set(w.x + 2, 2.5 + w.y, w.z - 6);
