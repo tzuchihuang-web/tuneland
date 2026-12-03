@@ -1,6 +1,6 @@
 // The 3D world: meadow, park path with station booths, and the player's coaster.
 import * as THREE from '../vendor/three.module.js';
-import { BEAT_LEN, BEATS_PER_BAR, PALETTE, pitchStyle, TRACK_BASE, CHORDS } from './config.js';
+import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE } from './config.js';
 import { buildTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide } from './avatar.js';
 import { totalBeats } from './song.js';
@@ -149,6 +149,12 @@ export class World {
   }
 
   // Walk from the end of the path, up the platform steps and into the car. Calls done() when seated.
+  // Fly from where you stand to distance s along the path (used by the route map).
+  fly(s, done) {
+    const from = this.pathPoint(this.walkS).setY(0), to = this.pathPoint(s).setY(0), dist = from.distanceTo(to);
+    if (dist < 0.5) { this.walkS = s; this.walkTarget = null; done && done(); return; }
+    this.flight = { t: 0, s, from, to, done, h: Math.min(9, 2.5 + dist * 0.12), dur: this.reducedMotion ? 0.5 : Math.min(2.6, 1.2 + dist * 0.025) };
+  }
   board(done) { this.boarding = { t: 0, done, from: this.walker.position.clone() }; }
 
   resize() {
@@ -173,30 +179,19 @@ export class World {
     this.buildLift(song);
     disposeGroup(this.decor); this.scene.remove(this.decor);
     this.decor = new THREE.Group(); this.scene.add(this.decor);
-    this.trees = []; this.flowers = []; this.critters = [];
+    this.trees = [];
     const water = this.env === 'water';
-    // Loud & Soft: each bar's level decides how busy the park is beside it. Soft is open and calm,
-    // loud is crowded. Trees (or boats) sway with the beat; how far they sway follows the level too.
+    // Loud & Soft (its one feature): each bar's level decides how many trees (or boats) stand beside it.
+    // Soft = none, medium = 1, loud = 5. Nothing else in the scenery follows the music.
     const spots = [[2, 6.5], [1, -6.5], [3, 9.5], [0.5, -9.5], [2.5, 12.5], [1.5, -12.5]];
     for (let bar = 0; bar < song.bars; bar++) {
-      const level = song.dyn?.[bar] || 2, count = [0, 1, 2, 5][level];
+      const level = song.dyn?.[bar] || 2, count = [0, 0, 1, 5][level];
       for (let k = 0; k < count; k++) {
         const [dx, z] = spots[k];
         const t = water ? this.boat() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
-        if (level === 1) t.scale.setScalar(0.7);
-        t.userData.level = level; this.decor.add(t); this.trees.push(t);
-      }
-      if (level === 3) for (const z of [4.6, -4.8]) {
-        const cr = water ? this.fish() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
-        this.decor.add(cr); this.critters.push(cr);
+        this.decor.add(t); this.trees.push(t);
       }
     }
-    // One flower (or buoy) per note: note colour, opens while the note sounds, stays open as long as the note lasts.
-    song.melody.forEach((n, i) => {
-      const f = water ? this.buoy(pitchStyle(n.midi).color) : this.flower(pitchStyle(n.midi).color); f.scale.setScalar(1.7);
-      f.position.set(n.start * BEAT_LEN, 0, i % 2 ? -3.4 : 3.4);
-      f.userData.note = n; this.decor.add(f); this.flowers.push(f);
-    });
   }
 
   boat() {
@@ -207,46 +202,12 @@ export class World {
     const sail = new THREE.Mesh(box, lambert(0xff8fc7)); sail.scale.set(1.3, 1.9, 0.08); sail.position.set(0.7, 2.1, 0); sail.castShadow = true;
     pivot.add(hull, keel, mast, sail); g.userData.pivot = pivot; g.userData.sail = sail; return g;
   }
-  buoy(color) {
-    const g = new THREE.Group();
-    const base = new THREE.Mesh(box, lambert(0xfffdf6)); base.scale.set(0.5, 0.35, 0.5); base.position.y = 0.15;
-    const head = new THREE.Group(); head.position.y = 0.3;
-    const spray = new THREE.Mesh(box, lambert(color)); spray.scale.set(0.3, 1.4, 0.3); spray.position.y = 0.7;
-    const cap = new THREE.Mesh(box, lambert(0xffffff)); cap.scale.set(0.45, 0.2, 0.45); cap.position.y = 1.45;
-    head.add(spray, cap); g.add(base, head); g.userData.head = head; g.userData.spray = true; return g;
-  }
-  rabbit() {
-    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const b = new THREE.Mesh(box, lambert(0xfffdf6)); b.scale.set(0.7, 0.5, 0.45); b.position.y = 0.3; b.castShadow = true;
-    const h = new THREE.Mesh(box, lambert(0xfffdf6)); h.scale.set(0.35, 0.35, 0.35); h.position.set(0.4, 0.6, 0);
-    const e1 = new THREE.Mesh(box, lambert(0xffb8dc)); e1.scale.set(0.08, 0.35, 0.1); e1.position.set(0.38, 0.92, 0.1);
-    const e2 = e1.clone(); e2.position.z = -0.1;
-    body.add(b, h, e1, e2); g.userData.body = body; return g;
-  }
-  fish() {
-    const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const b = new THREE.Mesh(box, lambert(0xffd23a)); b.scale.set(0.7, 0.35, 0.25); b.position.y = 0.2;
-    const tail = new THREE.Mesh(box, lambert(0xff8fc7)); tail.scale.set(0.25, 0.35, 0.1); tail.position.set(-0.45, 0.2, 0);
-    body.add(b, tail); g.userData.body = body; return g;
-  }
-
   tree() {
     const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
     const trunk = new THREE.Mesh(box, lambert(PALETTE.trunk)); trunk.scale.set(0.6, 2.4, 0.6); trunk.position.y = 1.2; trunk.castShadow = true;
     const l1 = new THREE.Mesh(box, lambert(PALETTE.leaf)); l1.scale.set(2.4, 1.6, 2.4); l1.position.y = 3.0; l1.castShadow = true;
     const l2 = new THREE.Mesh(box, lambert(PALETTE.leafLight)); l2.scale.set(1.5, 1.1, 1.5); l2.position.y = 4.2; l2.castShadow = true;
     pivot.add(trunk, l1, l2); g.userData.pivot = pivot; return g;
-  }
-
-  flower(color) {
-    const g = new THREE.Group();
-    const stem = new THREE.Mesh(box, lambert(PALETTE.stem)); stem.scale.set(0.12, 0.9, 0.12); stem.position.y = 0.45;
-    const head = new THREE.Group(); head.position.y = 1.0;
-    const centre = new THREE.Mesh(box, lambert(0xfff2b0)); centre.scale.setScalar(0.22);
-    const petals = [[0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]].map(([x, z]) => {
-      const p = new THREE.Mesh(box, lambert(color)); p.scale.set(0.26, 0.12, 0.26); p.position.set(x, 0, z); return p;
-    });
-    head.add(centre, ...petals); g.add(stem, head); g.userData.head = head; return g;
   }
 
   setBooths(stations) {
@@ -311,41 +272,30 @@ export class World {
       this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), t);
     }
 
-    // Trees sway with the beat: one lean per beat, so faster music = faster sway.
-    // Wind: the sway follows the beat, and how far it leans follows Loud & Soft.
-    const amp = this.reducedMotion ? 0.02 : 0.045;
-    for (const tr of this.trees) tr.userData.pivot.rotation.z = amp * (tr.userData.level || 2) * Math.sin(Math.PI * beat);
-    // Loud bars: rabbits hop (fish jump) once per beat.
-    for (const cr of this.critters) cr.userData.body.position.y = this.reducedMotion ? 0 : Math.abs(Math.sin(Math.PI * beat)) * 0.6;
-    // Water: crests bob with the beat; sails fill while a long note is sounding.
-    if (this.env === 'water') {
-      for (const wv of this.waves.children) wv.position.y = 0.05 + (this.reducedMotion ? 0 : 0.12 * Math.sin(Math.PI * (beat + wv.userData.phase * 2)));
-      const longNote = song.melody.some(n => n.dur >= 2 && beat >= n.start && beat < n.start + n.dur);
-      for (const tr of this.trees) if (tr.userData.sail) { const s = tr.userData.sail; s.scale.z += ((longNote ? 0.6 : 0.08) - s.scale.z) * Math.min(1, dt * 6); }
-    }
     // Beat station lamps: each one lights when its clap sounds.
     for (const l of this.coaster.userData.lamps || []) {
       const on = beat >= l.beat && beat < l.beat + 0.35;
       l.mat.emissive.setHex(on ? 0xffc21a : 0x000000);
-    }
-    // Chords: the haze low in the sky follows the chord now playing. Bright chords warm it, gentle (minor) ones cool it.
-    const ch = CHORDS[song.chords?.[Math.floor(b / BEATS_PER_BAR)]];
-    const hazeTarget = new THREE.Color(!ch || this.mode === 'hub' ? PALETTE.haze : ch.mood === 'bright' ? 0xffc98a : 0x9fb4ff);
-    const before = this.haze.getHex(); this.haze.lerp(hazeTarget, this.reducedMotion ? 1 : Math.min(1, dt * 2.5));
-    if (this.haze.getHex() !== before) this.sky.paint(this.haze);
-    // Flowers open while their note sounds.
-    for (const f of this.flowers) {
-      const n = f.userData.note, on = beat >= n.start && beat < n.start + n.dur;
-      const target = on ? 1 : 0.35, h = f.userData.head;
-      const k = this.reducedMotion ? 1 : Math.min(1, dt * 14);
-      h.scale.setScalar(h.scale.x + (target - h.scale.x) * k);
     }
 
     // Walker + guide in the park, on the winding path.
     if (this.walker) {
       const u = this.walker.userData;
       let moving = 0;
-      if (this.boarding) {
+      if (this.flight) {
+        // Flying back along the route: you hold the guide with both hands and it carries you over the park.
+        const f = this.flight; f.t = Math.min(1, f.t + dt / f.dur);
+        const e = f.t < 0.5 ? 2 * f.t * f.t : 1 - Math.pow(-2 * f.t + 2, 2) / 2;
+        const pos = f.from.clone().lerp(f.to, e); pos.y = Math.sin(Math.PI * f.t) * f.h;
+        const dir = f.to.clone().sub(f.from); if (dir.lengthSq() > 1e-6) this.walker.rotation.y = Math.atan2(dir.x, dir.z);
+        this.walker.position.copy(pos);
+        u.armL.position.set(-0.26, 1.78, 0); u.armR.position.set(0.26, 1.78, 0); u.armL.rotation.x = u.armR.rotation.x = 0;
+        if (f.t >= 1) {
+          this.flight = null; this.walkS = f.s; this.walkTarget = null;
+          u.armL.position.set(-0.37, 0.72, 0); u.armR.position.set(0.37, 0.72, 0);
+          f.done && f.done();
+        }
+      } else if (this.boarding) {
         // Up the steps, across the platform, into the car.
         const bd = this.boarding; bd.t = Math.min(1, bd.t + dt / (this.reducedMotion ? 0.6 : 2.2));
         const seat = this.car.position.clone(), stepTop = new THREE.Vector3(-4.5, LIFT.y, 3.2);
@@ -364,8 +314,10 @@ export class World {
         } else if (this.mode === 'hub') { this.walker.rotation.y += (0 - this.walker.rotation.y) * Math.min(1, dt * 6); }
         this.walker.position.copy(this.pathPoint(this.walkS)).setY(0);
       }
-      const swing = this.reducedMotion ? 0 : Math.sin(performance.now() / 110) * 0.5 * moving;
-      u.armL.rotation.x = swing; u.armR.rotation.x = -swing;
+      if (!this.flight) {
+        const swing = this.reducedMotion ? 0 : Math.sin(performance.now() / 110) * 0.5 * moving;
+        u.armL.rotation.x = swing; u.armR.rotation.x = -swing;
+      }
     }
     const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.12;
     {
@@ -373,6 +325,7 @@ export class World {
       const gp = this.pathPoint(Math.min(this.pathLen, this.walkS + 2.2)), n = this.normalAt(this.walkS + 2.2);
       this.guide.position.set(gp.x + n.x * 0.6, 1.9 + bob, gp.z + n.z * 0.6);
       if (this.boarding || this.mode !== 'hub') this.guide.position.set(-2.5, LIFT.y + 1.9 + bob, 3.4);
+      if (this.flight && this.walker) this.guide.position.copy(this.walker.position).add(new THREE.Vector3(0, 2.45, 0));
     }
     const park = this.mode === 'hub' || this.mode === 'portrait';
     this.guide.visible = this.mode === 'hub' || !!this.guideDock;
@@ -416,7 +369,7 @@ export class World {
     if (this.mode === 'portrait' && this.walker) {
       const w = this.walker.position; pos.set(w.x + 0.6, 2.2, w.z + 5.5); look.set(w.x + 0.6, 1.1, w.z);
     } else if (this.mode === 'hub') {
-      const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding ? this.walker.position.y : 0) : this.pathPoint(this.walkS);
+      const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding || this.flight ? this.walker.position.y * (this.flight ? 0.5 : 1) : 0) : this.pathPoint(this.walkS);
       pos.set(w.x + 2, 9 + w.y, w.z + 15); look.set(w.x + 2, 2.5 + w.y, w.z - 6);
     } else if (this.mode === 'side') {
       const dist = 42, halfW = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * dist * this.camera.aspect;

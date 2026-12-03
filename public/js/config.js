@@ -78,3 +78,14 @@ export const PALETTE = {
 
 // Accessibility: anything that flashes must stay at or below 3 flashes per second (WCAG 2.3.1).
 export const MAX_FLASH_HZ = 3;
+
+// Chords station: ready-made progressions that always sound good together. They repeat to fill the song.
+export const PROGRESSIONS = [
+  { id: 'pop', name: 'Pop', chords: ['C', 'G', 'Am', 'F'], note: 'the classic pop loop' },
+  { id: 'fifties', name: '50s', chords: ['C', 'Am', 'F', 'G'], note: 'doo-wop and old ballads' },
+  { id: 'minor-start', name: 'Moody', chords: ['Am', 'F', 'C', 'G'], note: 'starts gentle, ends bright' },
+  { id: 'folk', name: 'Folk', chords: ['C', 'F', 'G', 'C'], note: 'simple and settled' },
+  { id: 'jazz', name: 'Home again', chords: ['Dm', 'G', 'C', 'C'], note: 'a ii, V, I ending' },
+  { id: 'rise', name: 'Rising', chords: ['C', 'Em', 'F', 'G'], note: 'steps upward' },
+  { id: 'canon', name: 'Canon', chords: ['C', 'G', 'Am', 'Em', 'F', 'C', 'F', 'G'], note: 'eight bars, like Pachelbel' },
+];

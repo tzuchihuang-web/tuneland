@@ -3,7 +3,7 @@ import { World } from './world.js';
 import { engine } from './audio.js';
 import { renderGrid, beatLabel, lengthWords } from './grid.js';
 import { AVATAR_OPTIONS } from './avatar.js';
-import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE, DYNAMICS, CHORDS, CHORD_IDS } from './config.js';
+import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE, DYNAMICS, CHORDS, CHORD_IDS, PROGRESSIONS } from './config.js';
 import { Conversation } from './dialogue.js';
 import { heightAt } from './track.js';
 import * as S from './song.js';
@@ -125,7 +125,7 @@ function renderSetup() {
     $('setup-title').textContent = 'Choose where your coaster runs';
     body.innerHTML = `<div class="big-choice" role="radiogroup" aria-label="Environment">${Object.entries(ENVIRONMENTS).map(([id, e]) => `
       <label class="choice"><input type="radio" name="env" value="${id}" ${P.env === id ? 'checked' : ''} ${e.available ? '' : 'disabled'}>
-      <span>${esc(e.label)}<small>${id === 'meadow' ? 'Flowers open with your notes and trees sway with the beat.' : id === 'water' ? 'Buoys spray with your notes and boats rock with the beat.' : 'Unlock by finishing three coasters (coming soon).'}</small></span></label>`).join('')}</div>`;
+      <span>${esc(e.label)}<small>${id === 'meadow' ? 'Green meadow with trees along the track.' : id === 'water' ? 'Open water with boats along the track.' : 'Unlock by finishing three coasters (coming soon).'}</small></span></label>`).join('')}</div>`;
     body.querySelectorAll('input[name=env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); }));
   } else {
     $('setup-title').textContent = 'How do you want to start?';
@@ -196,15 +196,23 @@ function hubLine(st) {
     pitch: 'This is High & Low. Here you choose how high or low each note is, and the track follows.',
     length: 'Long & Short is next door. Here notes get longer or shorter, and so do the rails.',
     tempo: 'Fast & Slow decides how quickly the beats go by. Watch the car change speed.',
-    dynamics: 'Loud & Soft sets how strongly each bar is played. The louder it gets, the busier the park becomes.',
+    dynamics: 'Loud & Soft sets how strongly each bar is played. The louder a bar, the more trees stand beside it.',
     beat: 'Beat adds a steady clap under your melody. Watch the lamps by the track light up on every clap.',
-    chords: 'Chords stacks notes under your melody, bar by bar. They paint the sleepers and change the colour of the sky.',
+    chords: 'Chords stacks notes under your melody, bar by bar. Each chord paints its bar\'s first sleeper.',
     platform: 'Your coaster is waiting at the platform. Climb aboard and ride your whole song. You can name it and share it after.',
   }[st.id];
 }
 // You can walk as far as the furthest station that is open.
 const maxWalk = () => Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
-function walkTo(s) { world.walkTarget = Math.min(s, maxWalk()); hubTalk.start([{ say: 'Off we go!' }]); }
+function walkTo(s) { if (world.flight) return; world.walkTarget = Math.min(s, maxWalk()); hubTalk.start([{ say: 'Off we go!' }]); }
+// The route map is a shortcut: hold on to the guide and it flies you straight to that stop.
+function flyTo(s, st) {
+  if (world.boarding || world.seated || world.flight) return;
+  world.walkTarget = s; // keeps the hub quiet until you land
+  hubTalk.start([{ say: `Hold on to me. Flying to ${st.name}!`, shape: 'happy' }]);
+  announce(`Flying to ${st.name}.`);
+  world.fly(s, () => { lastNear = undefined; hubTick(true); });
+}
 function walkBy(dir) {
   const ss = STATIONS.map(spot), cur = world.walkTarget ?? world.walkS;
   const target = dir > 0 ? ss.find(s => s > cur + 0.5) : [...ss].reverse().find(s => s < cur - 0.5);
@@ -264,7 +272,7 @@ function renderNav() {
     b.addEventListener('click', () => {
       if (screen === 'station' && st.id !== 'platform') return openStation(st.id);
       if (screen === 'station') { world.walkS = spot(stationById(station)); goHub(); }
-      walkTo(spot(st));
+      flyTo(spot(st), st);
     });
     li.append(b); list.append(li);
   }
@@ -278,67 +286,71 @@ const dock = new Conversation({ text: $('dock-text'), actions: $('dock-actions')
 const freeStep = (say) => ({ say, shape: 'happy' });
 
 const SCRIPTS = {
+  // Each station changes exactly one thing in the coaster or the park, and the guide says which.
+  // Every highlight outlines the exact control the guide is talking about.
   pitch: () => [
-    { say: 'Welcome to High & Low. Here you decide how high or low each note is. The car stays parked at the start until you make your first change.', shape: 'stairs', next: 'Show me' },
-    { say: 'In the grid, each column is one beat, so left to right is time. Each row is a note: the higher the row, the higher the note.', shape: 'stairs', highlight: '#grid', next: 'OK' },
-    { say: 'Try it: pick any empty square to place a note.', shape: 'cube', highlight: '#grid',
+    { say: 'Welcome to High & Low. Here you decide how high or low each note is. What changes: the height of the track. Nothing else. The car stays parked at the start until you make your first change.', shape: 'stairs', next: 'Show me' },
+    { say: 'In the grid, each column is one beat, so left to right is time. Each row is a note: the higher the row, the higher the note.', shape: 'stairs', highlight: '#grid .note-grid', next: 'OK' },
+    { say: 'Try it: pick any empty square in the grid to place a note.', shape: 'cube', highlight: '#grid .note-grid',
       wait: (t, d) => t === 'note' && d.result !== 'removed' && `You heard ${noteName(d.midi)}. Look at the coaster: the track moves to that height exactly when the note plays.` },
-    { say: 'Now place a note right after it, in a higher row.', shape: 'stairs',
+    { say: 'Now place a note in the next column, in a higher row.', shape: 'stairs', highlight: () => focusKey ? `#grid .cell[data-c="${Math.round(focusKey.beat) + 1}"]` : '#grid .note-grid',
       wait: (t, d) => t === 'note' && d.result !== 'removed' && (d.prev && d.midi > d.prev ? 'A higher note makes the track climb. A lower one makes it dip.' : 'That works too. Higher than the note before means a climb, lower means a dip.') },
-    { say: 'Changed your mind? Pick a square that already has a note to take it away.', shape: 'cube',
+    { say: 'Changed your mind? Pick a note that is already in the grid to take it away.', shape: 'cube', highlight: '#grid .note-bar',
       wait: (t, d) => t === 'note' && d.result === 'removed' && 'Gone. Where there is no note, the track simply stays level.' },
     freeStep('Your turn. Write a melody with at least 4 notes and 3 different heights. Press Finish station when it sounds right to you.'),
   ],
   length: () => [
-    { say: 'This is Long & Short. Every note can last a different amount of time. The car waits until you change a note.', shape: 'long', next: 'Tell me more' },
-    { say: 'Here the car always moves at the same speed. So a long note becomes a long flat rail, and a short note becomes a short one.', shape: 'long', next: 'OK' },
-    { say: 'First, pick a note in the grid to select it.', shape: 'cube', highlight: '#grid',
+    { say: 'This is Long & Short. Every note can last a different amount of time. What changes: the length of each note\'s rail. The heights stay as they are.', shape: 'long', next: 'Tell me more' },
+    { say: 'The car always moves at the same speed here. So a long note becomes a long flat rail, and a short note becomes a short one.', shape: 'long', next: 'OK' },
+    { say: 'First, pick a note in the grid to select it.', shape: 'cube', highlight: '#grid .note-bar',
       wait: t => t === 'select' && 'Selected. It has a yellow glow in the grid.' },
-    { say: 'Now press Very long.', shape: 'long', highlight: '#len-buttons',
-      wait: (t, d) => t === 'length' && d.dur >= 2 && 'See its rail stretch out? You hear the note longer, and the car spends longer on that flat part.' },
-    { say: 'Now try Short.', shape: 'short', highlight: '#len-buttons',
+    { say: 'Now press Very long.', shape: 'long', highlight: '[data-len="4"]',
+      wait: (t, d) => t === 'length' && d.dur >= 2 && 'See its rail stretch out? You hear the note for longer, and its flat stretch of track is longer too.' },
+    { say: 'Now press Short.', shape: 'short', highlight: '[data-len="0.5"]',
       wait: (t, d) => t === 'length' && d.dur <= 0.5 && 'Short notes make quick little steps in the track.' },
-    { say: 'Last trick: Remove note leaves a rest. Silence keeps the track level and turns its middle stripe pale.', shape: 'cube', highlight: '#rm-note',
+    { say: 'Last trick: Remove note (rest) leaves a gap of silence. The track stays level there and its middle stripe turns pale.', shape: 'cube', highlight: '#rm-note',
       wait: t => t === 'remove' && 'That pale stretch is your rest: a moment of quiet in the song.' },
     freeStep('Your turn. Mix short notes, long notes and rests until the rhythm feels good, then press Finish station.'),
   ],
   tempo: () => [
     { say: 'This is Fast & Slow. Tempo is how quickly the beats go by, counted in beats per minute.', shape: 'fast', next: 'OK' },
-    { say: 'The car is parked for now. Once you change the tempo it starts, and only its speed changes. The track keeps exactly the same shape.', shape: 'cube', next: 'Let me try' },
-    { say: 'Press Run to speed up.', shape: 'fast', highlight: '#tempo-presets',
-      wait: (t, d) => t === 'bpm' && d.bpm >= 130 && 'The car speeds up and the trees sway faster, one sway per beat. The hills and rails stay exactly where they were.' },
-    { say: 'Now press Stroll.', shape: 'slow', highlight: '#tempo-presets',
+    { say: 'What changes: only the speed of the car. The track keeps exactly the same shape, and the park stays the same.', shape: 'cube', next: 'Let me try' },
+    { say: 'Press Run: 140 to speed up.', shape: 'fast', highlight: '[data-bpm="140"]',
+      wait: (t, d) => t === 'bpm' && d.bpm >= 130 && 'The car races along now. The hills and rails stay exactly where they were.' },
+    { say: 'Now press Stroll: 70.', shape: 'slow', highlight: '[data-bpm="70"]',
       wait: (t, d) => t === 'bpm' && d.bpm <= 80 && 'Slower and calmer. The ride takes longer, but not one rail moved.' },
     freeStep('Your turn. Use the slider, or tap Tap the beat in time with your own pulse. Then press Finish station.'),
   ],
   dynamics: () => [
-    { say: 'This is Loud & Soft. Each bar can be played softly, at a medium level, or loudly. The car is parked until you change something.', shape: 'slow', next: 'Show me' },
-    { say: 'Loudness does not change the track. It changes the park around it: soft bars are open and calm, loud bars are crowded and windy.', shape: 'cube', next: 'OK' },
-    { say: 'Set any bar to Loud.', shape: 'fast', highlight: '#dyn-bars',
-      wait: (t, d) => t === 'dyn' && (d.level === 3 || d.preset) && `Listen: that bar is louder, and look at the ${P.song.env === 'water' ? 'boats and fish' : 'trees and rabbits'} that showed up beside it.` },
-    { say: 'Now set a bar to Soft.', shape: 'slow', highlight: '#dyn-bars',
-      wait: (t, d) => t === 'dyn' && (d.level === 1 || d.preset) && 'Quieter, and the park goes still and open there.' },
-    { say: 'Try a quick shape: Grow louder starts soft and ends loud. Musicians call that a crescendo.', shape: 'stairs', highlight: '#dyn-presets',
+    { say: 'This is Loud & Soft. Each bar can be played softly, at a medium level, or loudly.', shape: 'slow', next: 'Show me' },
+    { say: () => `What changes: how many ${P.song.env === 'water' ? 'boats float' : 'trees stand'} beside that bar. Soft has none, medium has one, loud has five. The track does not change.`, shape: 'cube', next: 'OK' },
+    { say: 'Set Bar 2 to Loud.', shape: 'fast', highlight: '#dyn-bars .mini-choice:has(input[name="dyn-1"][value="3"])',
+      wait: (t, d) => t === 'dyn' && (d.level === 3 || d.preset) && `Listen: that bar is louder, and ${P.song.env === 'water' ? 'five boats' : 'five trees'} appeared beside it.` },
+    { say: 'Now set Bar 3 to Soft.', shape: 'slow', highlight: '#dyn-bars .mini-choice:has(input[name="dyn-2"][value="1"])',
+      wait: (t, d) => t === 'dyn' && (d.level === 1 || d.preset) && 'Quieter, and the park beside that bar is empty and open.' },
+    { say: 'Try a quick shape: Grow louder starts soft and ends loud. Musicians call that a crescendo.', shape: 'stairs', highlight: '[data-preset="grow"]',
       wait: (t, d) => t === 'dyn' && d.preset && 'Hear how it builds? The park fills up as the music grows.' },
-    freeStep('Your turn. Shape the loud and soft parts of your song. Tip: a bar with no notes at all gives you a tunnel. Press Finish station when you are happy.'),
+    freeStep('Your turn. Shape the loud and soft parts of your song. One exception to remember: a bar with no notes at all is silent, and the car rides through a tunnel there. Press Finish station when you are happy.'),
   ],
   beat: () => [
-    { say: 'This is Beat. A steady clap under your melody helps everyone feel the pulse. The car waits until you add one.', shape: 'cube', next: 'Show me' },
-    { say: 'Each square is one beat, four in every bar. Beat 1 is the strong one, so it is marked in yellow.', shape: 'stairs', highlight: '#clap-bars', next: 'OK' },
-    { say: 'Turn on a clap on any beat.', shape: 'cube', highlight: '#clap-bars',
-      wait: (t, d) => t === 'clap' && (d.on || d.pattern) && 'There is your clap. Its sleeper is tall and yellow now, and the lamp beside it lights up right on the clap.' },
-    { say: 'Now try the pattern Beats 2 and 4. That is the backbeat you hear in a lot of pop music.', shape: 'fast', highlight: '#clap-bars',
+    { say: 'This is Beat. A steady clap under your melody helps everyone feel the pulse. What changes: a lamp appears beside the track for each clap, and it lights up the moment you hear the clap.', shape: 'cube', next: 'Show me' },
+    { say: 'Each square is one beat, four in every bar. Beat 1 is the strong one, so it has a thicker border.', shape: 'stairs', highlight: '#clap-bars .bar-card:first-child', next: 'OK' },
+    { say: 'Turn on beat 1 in Bar 1.', shape: 'cube', highlight: '[data-beat="0"]',
+      wait: (t, d) => t === 'clap' && (d.on || d.pattern) && 'There is your clap. A lamp now stands beside the track there, and it lights up right on the clap.' },
+    { say: 'Now press Beats 2 and 4. That is the backbeat you hear in a lot of pop music.', shape: 'fast', highlight: '[data-pat="24"]',
       wait: (t, d) => t === 'clap' && d.pattern === '24' && 'Feel how it swings? The lamps now light on every other beat.' },
     freeStep('Your turn. Build any clap pattern you like, then press Finish station.'),
   ],
   chords: () => [
     { say: 'This is Chords. A chord is three notes played together. It sits under your melody for a whole bar.', shape: 'stairs', next: 'Show me' },
-    { say: 'The three notes of a chord paint that bar\'s sleepers in their colours. Bright (major) chords warm the sky; gentle (minor) chords cool it.', shape: 'cube', next: 'OK' },
-    { say: 'Bar 1 is picked. Choose C, a bright chord.', shape: 'happy', highlight: '.chord-pal',
-      wait: (t, d) => t === 'chord' && d.id && `That was ${CHORDS[d.id].name}. Its sleepers now carry ${CHORDS[d.id].notes.map(m => noteName(m).replace(/\d/, '')).join(', ')}.` },
-    { say: 'Now pick a gentle chord, like Am, for the next bar. Listen to how the mood changes.', shape: 'slow', highlight: '.chord-pal',
-      wait: (t, d) => t === 'chord' && (d.mood === 'gentle' || d.loop) && 'Softer and a little sad. The sky cools down while that bar plays.' },
-    freeStep('Your turn. Give your bars chords, or try the C, G, Am, F loop. Press Finish station when it sounds right.'),
+    { say: 'What changes: the first sleeper of each bar gets three colour blocks, one for each note of its chord. Nothing else changes.', shape: 'cube', next: 'OK' },
+    { say: 'Bar 1 is picked. Choose C, a bright chord.', shape: 'happy', highlight: '[data-chord="C"]',
+      wait: (t, d) => t === 'chord' && d.id && `That was ${CHORDS[d.id].name}. Bar ${d.bar + 1}'s first sleeper now carries ${CHORDS[d.id].notes.map(m => noteName(m).replace(/\d/, '')).join(', ')}.` },
+    { say: 'Now choose Am, a gentle chord, for the next bar. Listen to how the mood changes.', shape: 'slow', highlight: '[data-chord="Am"]',
+      wait: (t, d) => t === 'chord' && (d.mood === 'gentle' || d.loop) && 'Softer and a little sad. Minor chords like Am sound gentle.' },
+    { say: 'Not sure which chords go together? Press a progression, like C G Am F. It fills every bar with chords that always work.', shape: 'happy', highlight: '[data-prog="pop"]',
+      wait: (t, d) => t === 'chord' && d.loop && 'Every bar has a chord now, and each bar\'s first sleeper shows its notes.' },
+    freeStep('Your turn. Try other progressions, or pick chords bar by bar. Press Finish station when it sounds right.'),
   ],
   platform: () => [
     { say: 'Your coaster is ready to board. Give your song a name, or leave it blank.', shape: 'ticket', highlight: '#title', next: 'OK' },
@@ -456,7 +468,7 @@ function renderStation() {
     });
   }
   if (id === 'dynamics') {
-    body.innerHTML = `<p class="small">Choose how strongly each bar is played. Soft bars leave the park open and calm. Loud bars fill it with ${song.env === 'water' ? 'boats and jumping fish' : 'trees and hopping rabbits'}, and the wind gets stronger. A bar with no notes at all runs through a tunnel.</p>
+    body.innerHTML = `<p class="small">Choose how strongly each bar is played. Soft bars have no ${song.env === 'water' ? 'boats' : 'trees'} beside them, medium bars have one, loud bars have five.</p>
       <div class="toolbar" id="dyn-presets" role="group" aria-label="Quick shapes">
         <button class="btn ghost small-btn" data-preset="grow">Grow louder</button><button class="btn ghost small-btn" data-preset="fade">Fade away</button>
         <button class="btn ghost small-btn" data-preset="wave">Soft, then loud, then soft</button><button class="btn ghost small-btn" data-preset="even">All medium</button></div>
@@ -476,7 +488,7 @@ function renderStation() {
   }
   if (id === 'beat') {
     const on = new Set(song.claps);
-    body.innerHTML = `<p class="small">Each square is one beat. Turn a clap on and its sleeper becomes tall and yellow, with a lamp beside the track that lights when you hear it. Beat 1 of every bar is the strong beat.</p>
+    body.innerHTML = `<p class="small">Each square is one beat. Turn a clap on and a lamp appears beside the track that lights when you hear it. Beat 1 of every bar is the strong beat.</p>
       <div class="toolbar" role="group" aria-label="Clap patterns">
         <button class="btn ghost small-btn" data-pat="all">Every beat</button><button class="btn ghost small-btn" data-pat="13">Beats 1 and 3</button>
         <button class="btn ghost small-btn" data-pat="24">Beats 2 and 4</button><button class="btn ghost small-btn" data-pat="none">No claps</button></div>
@@ -498,27 +510,36 @@ function renderStation() {
   if (id === 'chords') {
     const sel = Math.min(chordBar, song.bars - 1);
     const dots = notes => notes.map(m => `<i style="background:${pitchStyle(m).color}" title="${noteName(m).replace(/\d/, '')}"></i>`).join('');
-    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Its notes paint that bar's sleepers, and the sky turns warm for bright chords and cool for gentle ones.</p>
+    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Its notes paint the first sleeper of that bar.</p>
       <div class="bar-strip chord-bars" role="group" aria-label="Bars">${song.chords.map((c, bar) => `<button class="chord-bar ${bar === sel ? 'sel' : ''}" data-cbar="${bar}" aria-pressed="${bar === sel}">
         <span class="bar-name">Bar ${bar + 1}</span><b>${c ? esc(c) : 'None'}</b><span class="dots" aria-hidden="true">${c ? dots(CHORDS[c].notes) : ''}</span></button>`).join('')}</div>
       <h3 id="chord-pick-label">Chord for bar ${sel + 1}</h3>
       <div class="chord-pal" role="group" aria-labelledby="chord-pick-label">${CHORD_IDS.map(cid => `<button class="chord-btn" data-chord="${cid}" aria-pressed="${song.chords[sel] === cid}">
         <b>${cid}</b><span>${CHORDS[cid].name}, ${CHORDS[cid].mood}</span><span class="dots" aria-hidden="true">${dots(CHORDS[cid].notes)}</span></button>`).join('')}
         <button class="chord-btn" data-chord="" aria-pressed="${!song.chords[sel]}"><b>None</b><span>No chord</span></button></div>
-      <div class="toolbar" style="margin-top:12px"><button class="btn ghost small-btn" id="chord-loop">Use the loop C, G, Am, F</button><button class="btn ghost small-btn" id="chord-clear">Clear all chords</button></div>`;
+      <h3 id="prog-label">Or use a progression that always works</h3>
+      <div class="prog-list" role="group" aria-labelledby="prog-label">${PROGRESSIONS.map(pr => `<button class="prog-btn" data-prog="${pr.id}" aria-pressed="${song.chords.every((c, i) => c === pr.chords[i % pr.chords.length])}"><b>${pr.chords.join(' ')}</b><span>${pr.name}: ${pr.note}</span></button>`).join('')}
+        <button class="prog-btn" id="chord-clear"><b>Clear</b><span>Remove every chord</span></button></div>`;
     body.querySelectorAll('[data-cbar]').forEach(b => b.addEventListener('click', () => { chordBar = +b.dataset.cbar; focusSel = `[data-cbar="${chordBar}"]`; renderStation(); engine.seek(chordBar * 4); }));
     body.querySelectorAll('[data-chord]').forEach(b => b.addEventListener('click', () => {
       const cid = b.dataset.chord, bar = sel;
-      change(() => { song.chords[bar] = cid; }, cid ? `Bar ${bar + 1}: ${CHORDS[cid].name}. Its sleepers now show ${CHORDS[cid].notes.map(m => noteName(m).replace(/\d/, '')).join(', ')}.` : `Bar ${bar + 1}: no chord.`);
+      change(() => { song.chords[bar] = cid; }, cid ? `Bar ${bar + 1}: ${CHORDS[cid].name}. Its first sleeper now shows ${CHORDS[cid].notes.map(m => noteName(m).replace(/\d/, '')).join(', ')}.` : `Bar ${bar + 1}: no chord.`);
       if (cid) { engine.loadInstrument('piano').then(() => CHORDS[cid].notes.forEach(mm => engine.playNote(mm, 1.2, 0, 'piano', 0.4))); engine.seek(bar * 4); }
       if (cid && CHORDS[cid].mood === 'gentle') award('into-the-blue');
       if (bar < song.bars - 1 && cid) chordBar = bar + 1;
       focusSel = `[data-chord="${cid}"]`; renderStation(); dock.emit('chord', { bar, id: cid, mood: cid ? CHORDS[cid].mood : '' });
     }));
-    $('chord-loop').addEventListener('click', () => { change(() => { song.chords = song.chords.map((_, i) => ['C', 'G', 'Am', 'F'][i % 4]); }, 'Chords set to C, G, A minor, F, repeating.'); award('into-the-blue'); dock.emit('chord', { loop: true }); });
+    body.querySelectorAll('[data-prog]').forEach(b => b.addEventListener('click', () => {
+      const pr = PROGRESSIONS.find(x => x.id === b.dataset.prog);
+      change(() => { song.chords = song.chords.map((_, i) => pr.chords[i % pr.chords.length]); }, `Chords set to ${pr.chords.map(c => CHORDS[c].name).join(', ')}, repeating.`);
+      engine.loadInstrument('piano');
+      if (pr.chords.some(c => CHORDS[c].mood === 'gentle')) award('into-the-blue');
+      focusSel = `[data-prog="${pr.id}"]`; renderStation(); dock.emit('chord', { loop: true, prog: pr.id });
+    }));
     $('chord-clear').addEventListener('click', () => change(() => { song.chords = song.chords.map(() => ''); }, 'All chords cleared.'));
   }
   if (focusSel) { body.querySelector(focusSel)?.focus(); focusSel = null; }
+  dock.relight();
   if (id === 'platform') {
     body.innerHTML = `<label class="field" for="title">Song name (optional)</label>
       <input id="title" class="text-input" maxlength="30" value="${esc(song.title)}" placeholder="Untitled" style="max-width:520px">
@@ -677,18 +698,45 @@ function songPicture(song) {
     ['Tempo (BPM)', song.bpm, '<path d="M9 25L13 4h2l4 21z" fill="none" stroke="#1B1540" stroke-width="2.5"/><path d="M14 18l7-10" stroke="#1F63F2" stroke-width="2.5"/>'],
     ['Long notes', song.melody.filter(n => n.dur >= 2).length, '<rect x="3" y="11" width="22" height="7" rx="3" fill="#1F63F2"/><rect x="3" y="21" width="7" height="5" rx="2" fill="#1B1540"/>'],
   ];
-  return `<svg class="summary-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Your song as a track: ${esc(describeSong(song))}">
+  return `<div class="chart-head"><button type="button" class="btn ghost small-btn" id="dlg-play" aria-pressed="false">Play song</button><span class="small" id="dlg-play-time" aria-hidden="true"></span></div>
+    <svg class="summary-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Your song as a track: ${esc(describeSong(song))}" data-x0="${padL}" data-x1="${W - padR}" data-len="${len}">
     ${bars}${yLabels}${xLabels}
     <path d="${path}" fill="none" stroke="#1B1540" stroke-width="2.5" stroke-dasharray="1 0" opacity=".35"/>
-    ${notes}</svg>
+    ${notes}<line class="playhead" x1="${padL}" x2="${padL}" y1="${padT - 6}" y2="${H - padB + 4}" stroke="#1B91F8" stroke-width="3" stroke-linecap="round" visibility="hidden"/></svg>
     <div class="stat-row">${stats.map(([l, v, icon]) => `<div class="stat"><svg viewBox="0 0 28 28" aria-hidden="true">${icon}</svg><b>${v}</b><span>${l}</span></div>`).join('')}</div>`;
+}
+// The end-of-ride chart can play the finished song; a line runs across the chart with the music.
+let chartPlay = null;
+function wireChartPlayer(song) {
+  const btn = $('dlg-play'), svg = document.querySelector('#dlg .summary-chart'); if (!btn || !svg) return;
+  const line = svg.querySelector('.playhead'), x0 = +svg.dataset.x0, x1 = +svg.dataset.x1, len = +svg.dataset.len;
+  const fmt = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+  const total = len * 60 / song.bpm;
+  const draw = b => { const x = x0 + (Math.min(b, len) / len) * (x1 - x0); line.setAttribute('x1', x); line.setAttribute('x2', x); $('dlg-play-time').textContent = `${fmt(b * 60 / song.bpm)} / ${fmt(total)}`; };
+  const stop = (atEnd) => {
+    if (!chartPlay) return;
+    cancelAnimationFrame(chartPlay.raf); engine.onEnd = chartPlay.onEnd; engine.loop = chartPlay.loop; chartPlay = null;
+    if (!atEnd) engine.stop();
+    btn.textContent = 'Play song'; btn.setAttribute('aria-pressed', 'false');
+    if (atEnd) { draw(len); announce('The song finished.'); }
+  };
+  btn.addEventListener('click', async () => {
+    if (chartPlay) return stop(false);
+    chartPlay = { onEnd: engine.onEnd, loop: engine.loop, raf: 0 };
+    engine.setSong(song); engine.loop = false; engine.onEnd = () => stop(true);
+    btn.textContent = 'Stop'; btn.setAttribute('aria-pressed', 'true'); line.setAttribute('visibility', 'visible'); draw(0);
+    await engine.play(0);
+    const tick = () => { if (!chartPlay) return; draw(engine.beat()); chartPlay.raf = requestAnimationFrame(tick); };
+    tick();
+  });
+  $('dlg').addEventListener('close', () => stop(false), { once: true });
 }
 function endRide() {
   $('ride-pause').textContent = 'Pause'; $('ride-pause').disabled = true;
   if (rideCtx.share) return buildYourOwn();
   P.stations.platform = { ...(P.stations.platform || {}), rode: true, done: true }; save(); award('first-ride');
   // After the ride: name it, share it, keep it.
-  dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode.</p>
+  dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>
     <label class="field" for="song-title">Name your song (optional)</label>
     <input id="song-title" class="text-input" maxlength="30" value="${esc(P.song.title)}" placeholder="Untitled">
     <div id="dlg-share"></div>`, [
@@ -698,14 +746,16 @@ function endRide() {
     { label: 'Share coaster', primary: true, keepOpen: true, run: (btn) => { makeShare($('dlg-share')); btn.textContent = 'Link ready'; btn.disabled = true; } },
   ]);
   $('song-title').addEventListener('input', e => { P.song.title = store.cleanText(e.target.value, 30); save(); });
+  wireChartPlayer(P.song);
 }
 function buildYourOwn() {
   const { song, author } = rideCtx;
-  dialog('Build your own coaster', songPicture(song) + `<p>Every hill, flat stretch and flower on that ride came from the music in “${esc(song.title || 'Untitled')}”. In Tuneland you build a song one station at a time, and it becomes your own coaster.</p>`, [
+  dialog('Build your own coaster', songPicture(song) + `<p>Every hill, flat stretch and tree on that ride came from the music in “${esc(song.title || 'Untitled')}”. In Tuneland you build a song one station at a time, and it becomes your own coaster.</p>`, [
     { label: 'Ride again', run: () => { $('ride-pause').disabled = false; engine.stop(); engine.play(0); } },
     { label: 'Remix this coaster', run: () => { pendingRemix = { song, author }; leaveShare(); } },
     { label: 'Start my own', primary: true, run: () => { pendingRemix = null; leaveShare(); } },
   ]);
+  wireChartPlayer(song);
 }
 function leaveShare() {
   window.history.replaceState(null, '', location.pathname);
@@ -804,7 +854,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (screen === 'hub') {
     const dir = (held.has('ArrowRight') || held.has('KeyD') ? 1 : 0) - (held.has('ArrowLeft') || held.has('KeyA') ? 1 : 0);
-    if (dir && !world.boarding && !world.seated) world.walkTarget = Math.max(0, Math.min(maxWalk(), world.walkS + dir * 2));
+    if (dir && !world.boarding && !world.seated && !world.flight) world.walkTarget = Math.max(0, Math.min(maxWalk(), world.walkS + dir * 2));
     hubTick(false);
   }
   const beat = (screen === 'station' || screen === 'ride') ? engine.beat() : 0;
