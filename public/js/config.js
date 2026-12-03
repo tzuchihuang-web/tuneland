@@ -105,11 +105,11 @@ export const ENVIRONMENTS = {
 
 // Palette (editable from the admin page later).
 export const PALETTE = {
-  // After mesq.me: cobalt-to-sky gradient with a pink haze at the horizon, mint ground, ink and paper.
-  skyTop: 0x1f63f2, skyLow: 0x72c6ff, haze: 0xffb8dc, sky: 0x4f95f7, skyHorizon: 0xc9d4ff,
-  grass: 0xb7cbff, grassDark: 0xabc1fb, soil: 0x8c7fc0,
-  rail: 0x1b1540, plank: 0xfffdf6, sleeper: 0x3a3270, pillar: 0xf6f6f4, restStrip: 0xc9c4da,
-  trunk: 0x3a3270, leaf: 0x3fb8a0, leafLight: 0x6fd8c2, stem: 0x2e8f7e, path: 0xfff4e8, car: 0xffd23a,
+  // Soft low-poly look: clear blue sky fading to a warm horizon, green meadow, sandy paths.
+  skyTop: 0x3f86e6, skyLow: 0x8cc6f5, haze: 0xffe2c4, sky: 0x6fb0f0, skyHorizon: 0xd8eefc,
+  grass: 0x8fd16f, grassDark: 0x7fc767, soil: 0x8c7fc0,
+  rail: 0x3d3a6b, plank: 0xd9a06a, sleeper: 0x4a4580, pillar: 0xf3f0ff, restStrip: 0xe2ddef,
+  trunk: 0xb8714a, leaf: 0x3f9e7a, leafLight: 0x56b48a, stem: 0x2e8f7e, path: 0xf2dcaa, car: 0xffd23a,
 };
 
 // Accessibility: anything that flashes must stay at or below 3 flashes per second (WCAG 2.3.1).

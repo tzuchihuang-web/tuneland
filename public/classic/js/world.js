@@ -5,10 +5,9 @@ import { buildTrack, buildVoiceTrack, disposeGroup, pointAt, tangentAt, heightAt
 import { buildAvatar, buildGuide, buildCar, stepGuide, buildPartner } from './avatar.js';
 import { dressPark, pennant, FLAG } from './parkdecor.js';
 import { totalBeats, beatHits } from './song.js';
-import { roundBox, smat, own, rb, mesh, cyl, tube, starGeometry, seeded } from './soft.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
-const lambert = c => smat(c);
+const lambert = c => new THREE.MeshLambertMaterial({ color: c });
 // The park: a winding queue path (x, z) like a theme-park line. It snakes past every station and
 // ends at the boarding platform beside the coaster's lift hill.
 export const PARK = {
@@ -18,9 +17,9 @@ export const PARK = {
 };
 // What each environment looks like. The music rules are the same everywhere.
 const ENV_LOOK = {
-  meadow: { floor: [0x8fd16f, 0x7fc767, 0x9bd879], hill: [0x6fb65f, 0x5a9f55], path: PALETTE.path, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
-  water: { floor: [0x4fa3e8, 0x5aaeee, 0x4699e0], hill: [0x4fa3e8, 0x4699e0], path: 0xf2dcaa, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1, flat: true },
-  stars: { floor: [0x2f5a5a, 0x2a5254, 0x335f5c], hill: [0x26484c, 0x203f44], path: 0xcfc6f0, fog: 0x2a2466, haze: 0x7a5cc8, top: 0x120d3a, low: 0x2b2275, light: 0.6 },
+  meadow: { floor: [PALETTE.grass, PALETTE.grassDark], path: PALETTE.path, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
+  water: { floor: [0x5a96f2, 0x5290ee], path: 0xe8d3ae, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
+  stars: { floor: [0x332b78, 0x2d266e], path: 0xd8d0ff, fog: 0x2a2466, haze: 0x7a5cc8, top: 0x120d3a, low: 0x2b2275, light: 0.55 },
 };
 const LIFT = { x0: -9, x1: -0.5, y: 1.55 }; // boarding level and where the lift hill starts
 const EXIT = { run: 14, stop: 19, end: 25 }; // past the last note: brake run length, where the car stops, track end
@@ -31,10 +30,10 @@ export class World {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
     this.sky = skyTexture(); this.scene.background = this.sky.texture; this.haze = new THREE.Color(PALETTE.haze);
-    this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 160, 820);
+    this.scene.fog = new THREE.Fog(PALETTE.skyHorizon, 140, 760);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1600);
     this.mode = 'hub'; this.reducedMotion = false; this.song = null; this.beat = 0;
     this.camPos = new THREE.Vector3(0, 8, 30); this.camLook = new THREE.Vector3(0, 2, 0);
@@ -54,35 +53,29 @@ export class World {
   }
 
   lights() {
-    this.hemi = new THREE.HemisphereLight(0xe9f4ff, 0x7aa86a, 1.3); this.scene.add(this.hemi);
-    const sun = new THREE.DirectionalLight(0xfff0d6, 2.4); this.sun = sun; this.light = 1;
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.5); this.scene.add(this.hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.0); this.sun = sun; this.light = 1;
     sun.position.set(30, 50, 35); sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+    sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 40, bottom: -40, near: 1, far: 160 });
     sun.target.position.set(40, 0, 0); this.scene.add(sun, sun.target);
   }
 
   ground() {
-    // Soft low-poly ground: flat where the park and the coaster are, rolling hills beyond.
-    const geo = new THREE.PlaneGeometry(1600, 1400, 120, 105); geo.rotateX(-Math.PI / 2); geo.translate(120, 0, 20);
-    const pos = geo.attributes.position, jit = seeded(3);
-    this.terrainH = []; this.terrainN = [];
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i);
-      const out = Math.max(0, (Math.abs(z - 25) - 60) / 60) + Math.max(0, (x - 340) / 60) + Math.max(0, (-60 - x) / 60);
-      const k = Math.min(1, out), h = (Math.sin(x * 0.03) * Math.cos(z * 0.035) * 7 + Math.sin(x * 0.07 + z * 0.05) * 3 + 6) * k * k;
-      this.terrainH.push(Math.max(0, h) + (k > 0 ? (jit() - 0.5) * 0.6 * k : 0)); this.terrainN.push(jit());
-    }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3));
-    this.terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
-    this.terrain.receiveShadow = true; this.scene.add(this.terrain);
+    // One endless checkered floor (2-unit squares), so there is no edge anywhere you look.
+    const c = document.createElement('canvas'); c.width = c.height = 2;
+    this.floorCanvas = c; this.floorTex = new THREE.CanvasTexture(c);
+    Object.assign(this.floorTex, { magFilter: THREE.NearestFilter, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
+    const SIZE = 4000; this.floorTex.repeat.set(SIZE / 4, SIZE / 4);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(SIZE, SIZE), new THREE.MeshLambertMaterial({ map: this.floorTex }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(1, 0, 1); floor.receiveShadow = true; this.scene.add(floor);
     // Wave crests, only shown on the water.
     this.waves = new THREE.Group(); this.scene.add(this.waves);
-    const crest = smat(0xf2f7ff), crestGeo = new THREE.IcosahedronGeometry(0.6, 0);
+    const crest = lambert(0xf2f7ff);
     for (let k = 0; k < 260; k++) {
-      const m = new THREE.Mesh(crestGeo, crest); const x = -90 + (k * 37) % 260, z = ((k * 53) % 220) - 110;
+      const m = new THREE.Mesh(box, crest); const x = -90 + (k * 37) % 260, z = ((k * 53) % 220) - 110;
       if (Math.abs(z) < 4) continue;
-      m.scale.set(1.6, 0.15, 0.5); m.position.set(x, 0.02, z); m.rotation.y = k; this.waves.add(m);
+      m.scale.set(1.6, 0.18, 0.5); m.position.set(x, 0.05, z); this.waves.add(m);
     }
     this.scenery();
     // Starry night: a dome of small stars far away (not affected by fog).
@@ -116,9 +109,14 @@ export class World {
     const cx = 35, cz = 15;
     const stack = (x, z, w, h, tiers, cols, snow) => {
       const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rnd() * Math.PI;
-      const m = new THREE.Mesh(new THREE.ConeGeometry(w / 2, h, 6 + Math.floor(rnd() * 3), 2), smat(cols[Math.floor(cols.length / 2)])); m.position.y = h / 2; g.add(m);
-      const side = new THREE.Mesh(new THREE.ConeGeometry(w * 0.32, h * 0.6, 6), smat(cols[cols.length - 1])); side.position.set(w * 0.3, h * 0.3, w * 0.1); g.add(side);
-      if (snow) { const cap = new THREE.Mesh(new THREE.ConeGeometry(w * 0.13, h * 0.26, 6 + Math.floor(rnd() * 3)), smat(0xf6f6f4)); cap.position.y = h * 0.87; g.add(cap); }
+      let y = 0;
+      for (let t = 0; t < tiers; t++) {
+        const k = 1 - (t / tiers) * 0.86, th = h / tiers * (1 + (rnd() - 0.5) * 0.3);
+        const top = snow && t === tiers - 1;
+        const m = new THREE.Mesh(box, lambert(top ? 0xf6f6f4 : cols[Math.min(cols.length - 1, t)]));
+        m.scale.set(w * k * (0.85 + rnd() * 0.3), th, w * k * (0.85 + rnd() * 0.3)); m.position.set((rnd() - 0.5) * w * 0.08, y + th / 2, (rnd() - 0.5) * w * 0.08);
+        g.add(m); y += th;
+      }
       return g;
     };
     // Land: low rolling hills, then tall mountains, all the way around.
@@ -126,20 +124,18 @@ export class World {
     for (let k = 0; k < 40; k++) {
       const a = (k / 40) * Math.PI * 2 + rnd() * 0.1, r = 470 + rnd() * 120;
       const h = 45 + rnd() * 45;
-      this.mountains.add(stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 110 + rnd() * 70, h, 7, [0x9fb8d8, 0x93aed2, 0x88a4cc], h > 70));
+      this.mountains.add(stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 110 + rnd() * 70, h, 7, [0x8e9be6, 0x8995e2, 0x8390de, 0x7d8ad9, 0x7784d4, 0x717ecf, 0x6b78ca], h > 74));
     }
     for (let k = 0; k < 30; k++) {
       const a = (k / 30) * Math.PI * 2 + rnd() * 0.15, r = 300 + rnd() * 60;
-      this.mountains.add(stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 60 + rnd() * 40, 10 + rnd() * 12, 4, [0x7fb98a, 0x6fae80, 0x64a377], false));
+      this.mountains.add(stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, 60 + rnd() * 40, 10 + rnd() * 12, 4, [0x9fb7f5, 0x97aff1, 0x8fa7ec, 0x88a0e8], false));
     }
     // Water: islands with sandy shores and green tops on the horizon.
     this.islands = new THREE.Group(); this.scene.add(this.islands);
     for (let k = 0; k < 16; k++) {
       const a = (k / 16) * Math.PI * 2 + rnd() * 0.3, r = 300 + rnd() * 200;
       const w = 50 + rnd() * 60, h = 10 + rnd() * 22;
-      const isl = new THREE.Group(); isl.position.set(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
-      const sand = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.5, w * 0.56, 2, 9), smat(0xf2dcaa)); sand.position.y = 0.6; isl.add(sand);
-      const hill = new THREE.Mesh(new THREE.IcosahedronGeometry(w * 0.38, 0), smat(0x5fae6a)); hill.scale.y = h / (w * 0.38) * 0.7; hill.position.y = 1.5; isl.add(hill);
+      const isl = stack(cx + Math.cos(a) * r, cz + Math.sin(a) * r, w, h, 4, [0xe8d3ae, 0x3fb8a0, 0x37a58f, 0x2e8f7e], false);
       this.islands.add(isl);
     }
   }
@@ -147,16 +143,10 @@ export class World {
   // Meadow, water or starry night: the environment decides which things show the music, never what they show.
   applyEnv(env) {
     if (this.env === env) return; this.env = env;
-    const look = ENV_LOOK[env] || ENV_LOOK.meadow;
-    { // Repaint (and, on water, flatten) the ground.
-      const pos = this.terrain.geometry.attributes.position, col = this.terrain.geometry.attributes.color, c = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const h = look.flat ? 0 : this.terrainH[i], n = this.terrainN[i];
-        pos.setY(i, h);
-        c.setHex(h > 3 ? look.hill[n > 0.5 ? 0 : 1] : look.floor[Math.floor(n * look.floor.length)]); col.setXYZ(i, c.r, c.g, c.b);
-      }
-      pos.needsUpdate = true; col.needsUpdate = true; this.terrain.geometry.computeVertexNormals();
-    }
+    const look = ENV_LOOK[env] || ENV_LOOK.meadow, g = this.floorCanvas.getContext('2d');
+    const hex = n => '#' + n.toString(16).padStart(6, '0');
+    g.fillStyle = hex(look.floor[0]); g.fillRect(0, 0, 2, 2); g.fillStyle = hex(look.floor[1]); g.fillRect(0, 0, 1, 1); g.fillRect(1, 1, 1, 1);
+    this.floorTex.needsUpdate = true;
     this.waves.visible = env === 'water'; this.mountains.visible = env !== 'water'; this.islands.visible = env === 'water';
     this.starField.visible = env === 'stars'; this.milkyWay.visible = env === 'stars';
     if (this.pathMesh) this.pathMesh.material.color.set(look.path);
@@ -180,33 +170,31 @@ export class World {
       if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     });
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
-    const ribbon = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: PALETTE.path, side: THREE.DoubleSide, roughness: 1 })); ribbon.receiveShadow = true;
+    const ribbon = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: PALETTE.path, side: THREE.DoubleSide })); ribbon.receiveShadow = true;
     this.park.add(ribbon); this.pathMesh = ribbon;
     // Queue rails on both edges, and lamp posts, like a theme-park line.
-    for (const [side, color] of [[1, 0x9be3a0], [-1, 0x7ab8ff]]) {
+    for (const [side, color] of [[1, 0x78fa7d], [-1, 0x1b91f8]]) {
       const edge = this.pathPts.map((p, i) => { const n = this.normalAt(i / 700 * this.pathLen); return new THREE.Vector3(p.x + n.x * W * side, 0.75, p.z + n.z * W * side); });
-      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 500, 0.1, 6, false), lambert(color));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 500, 0.09, 6, false), lambert(color));
       tube.castShadow = true; this.park.add(tube);
     }
-    const postMat = lambert(0x3d3a6b), bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffc21a, emissiveIntensity: 0.35, roughness: 0.5 });
-    const postGeo = new THREE.CylinderGeometry(0.06, 0.08, 0.9, 6), bulbGeo = new THREE.IcosahedronGeometry(0.16, 1);
+    const postMat = lambert(0x1b1540), bulbMat = new THREE.MeshLambertMaterial({ color: 0xffd23a, emissive: 0x4d3a00 });
     for (let s = 1; s < this.pathLen - 4; s += 4) {
       if (this.spotS.some(v => Math.abs(v - s) < 3.5)) continue;
       const p = this.curve.getPointAt(s / this.pathLen), n = this.normalAt(s);
       for (const side of [1, -1]) {
-        const post = new THREE.Mesh(postGeo, postMat); post.position.set(p.x + n.x * W * side, 0.45, p.z + n.z * W * side);
-        const bulb = new THREE.Mesh(bulbGeo, bulbMat); bulb.position.set(post.position.x, 1.0, post.position.z);
+        const post = new THREE.Mesh(box, postMat); post.scale.set(0.12, 0.9, 0.12); post.position.set(p.x + n.x * W * side, 0.45, p.z + n.z * W * side);
+        const bulb = new THREE.Mesh(box, bulbMat); bulb.scale.setScalar(0.22); bulb.position.set(post.position.x, 1.0, post.position.z);
         this.park.add(post, bulb);
       }
     }
     // Boarding platform beside the lift hill, with steps down to the end of the path.
-    const deck = rb(9, LIFT.y - 0.2, 3.6, 0xf3f0ff, -5, (LIFT.y - 0.2) / 2, 2.4, 0.2);
-    const edgeStripe = rb(9, 0.08, 0.3, 0xffd23a, -5, LIFT.y - 0.17, 0.75, 0.03);
+    const deck = new THREE.Mesh(box, lambert(0xfffdf6)); deck.scale.set(9, LIFT.y - 0.2, 3.6); deck.position.set(-5, (LIFT.y - 0.2) / 2, 2.4); deck.receiveShadow = true; deck.castShadow = true;
+    const edgeStripe = new THREE.Mesh(box, lambert(0xffd23a)); edgeStripe.scale.set(9, 0.06, 0.3); edgeStripe.position.set(-5, LIFT.y - 0.17, 0.75);
     this.park.add(deck, edgeStripe);
-    for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; this.park.add(rb(2.4, h, 0.7, 0xe2dcf5, -4.5, h / 2, 4.55 + (2 - k) * 0.7, Math.min(0.1, h * 0.3))); }
-    this.park.add(awning(9.4, 3.8, 0xff7a59, -5, LIFT.y + 3.4, 2.4));
-    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 7.6, 3.2); this.park.add(sign);
-    for (const x of [-9, -1]) for (const z of [0.9, 3.9]) { const pole = cyl(0.13, 0.13, 3.4, 0xfff6e8); pole.position.set(x, LIFT.y + 1.6, z); this.park.add(pole); }
+    for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(box, lambert(0xe9e4f5)); const h = (LIFT.y - 0.2) * (k + 1) / 4; st.scale.set(2.4, h, 0.7); st.position.set(-4.5, h / 2, 4.55 + (2 - k) * 0.7); st.receiveShadow = true; this.park.add(st); }
+    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.2); this.park.add(sign);
+    for (const x of [-9, -1]) { const pole = new THREE.Mesh(box, lambert(0xffffff)); pole.scale.set(0.25, 3.2, 0.25); pole.position.set(x, LIFT.y + 1.4, 3.6); this.park.add(pole); }
     // Theme-park dressing along the path, plus a Ferris wheel and a carousel in the distance.
     const dressed = dressPark(this, W); this.park.add(dressed.group); this.scene.add(dressed.landmarks); this.spinners = dressed.spinners;
   }
@@ -224,9 +212,14 @@ export class World {
     disposeGroup(this.lift); this.scene.remove(this.lift); this.lift = new THREE.Group(); this.scene.add(this.lift);
     const top = pointAt(song, 0), steps = 24;
     this.liftPath = t => new THREE.Vector3(LIFT.x0 + (LIFT.x1 - LIFT.x0) * t, LIFT.y + 0.25 + (top.y - LIFT.y - 0.25) * (t < 0.45 ? 0 : (t - 0.45) / 0.55), 0);
-    const pts = []; for (let i = 0; i <= steps; i++) pts.push(this.liftPath(i / steps));
-    this.lift.add(...railSet(pts));
-    const ph = Math.max(0.2, top.y - 0.5), pil = cyl(0.2, 0.24, ph, PALETTE.pillar); pil.position.set(-1.2, ph / 2, 0); this.lift.add(pil);
+    for (let i = 0; i < steps; i++) {
+      const a = this.liftPath(i / steps), c = this.liftPath((i + 1) / steps), mid = a.clone().add(c).multiplyScalar(0.5);
+      const dir = c.clone().sub(a), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.clone().normalize());
+      const plank = new THREE.Mesh(box, lambert(PALETTE.plank)); plank.scale.set(dir.length() + 0.02, 0.22, 1.7); plank.position.copy(mid).add(new THREE.Vector3(0, -0.12, 0)); plank.quaternion.copy(q);
+      this.lift.add(plank);
+      for (const z of [-0.62, 0.62]) { const r = new THREE.Mesh(box, lambert(PALETTE.rail)); r.scale.set(dir.length() + 0.02, 0.16, 0.16); r.position.copy(mid).add(new THREE.Vector3(0, 0.05, z)); r.quaternion.copy(q); this.lift.add(r); }
+    }
+    const pil = new THREE.Mesh(box, lambert(PALETTE.pillar)); const ph = Math.max(0.2, top.y - 0.4); pil.scale.set(0.5, ph, 0.5); pil.position.set(-1.2, ph / 2, 0); this.lift.add(pil);
     this.buildExit(song);
   }
 
@@ -239,19 +232,24 @@ export class World {
       const k = Math.min(1, u / RUN), e = k * k * (3 - 2 * k);
       return new THREE.Vector3(x0 + u, y0 + (yP - y0) * e, 0);
     };
-    const steps = 40, pts = [];
-    for (let i = 0; i <= steps; i++) pts.push(this.exitPath(i / steps * END));
-    this.lift.add(...railSet(pts));
-    for (let i = 0; i < steps; i += 4) { const mid = pts[i]; if (mid.y > 0.8) { const h = mid.y - 0.45, pil = cyl(0.15, 0.18, h, PALETTE.pillar); pil.position.set(mid.x, h / 2, 0); this.lift.add(pil); } }
+    const steps = 40;
+    for (let i = 0; i < steps; i++) {
+      const a = this.exitPath(i / steps * END), c = this.exitPath((i + 1) / steps * END), mid = a.clone().add(c).multiplyScalar(0.5);
+      const dir = c.clone().sub(a), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.clone().normalize());
+      const plank = new THREE.Mesh(box, lambert(i % 2 ? PALETTE.plank : 0xb98352)); plank.scale.set(dir.length() + 0.02, 0.22, 1.7); plank.position.copy(mid).add(new THREE.Vector3(0, -0.12, 0)); plank.quaternion.copy(q);
+      this.lift.add(plank);
+      for (const z of [-0.62, 0.62]) { const r = new THREE.Mesh(box, lambert(PALETTE.rail)); r.scale.set(dir.length() + 0.02, 0.16, 0.16); r.position.copy(mid).add(new THREE.Vector3(0, 0.05, z)); r.quaternion.copy(q); this.lift.add(r); }
+      if (i % 4 === 0 && mid.y > 0.6) { const pil = new THREE.Mesh(box, lambert(PALETTE.pillar)); pil.scale.set(0.3, mid.y - 0.2, 0.3); pil.position.set(mid.x, (mid.y - 0.2) / 2, 0); this.lift.add(pil); }
+    }
     // Yellow brake fins between the rails on the run-in.
-    for (let u = 2; u < RUN; u += 1.5) { const p = this.exitPath(u); this.lift.add(rb(1, 0.12, 0.2, 0xffd23a, p.x, p.y + 0.02, 0, 0.04)); }
-    // The exit platform, the same deck as the boarding platform, with steps down at the far end.
-    const px = x0 + EXIT.stop;
-    this.lift.add(rb(9, LIFT.y - 0.2, 3.6, 0xf3f0ff, px, (LIFT.y - 0.2) / 2, 2.4, 0.2), rb(9, 0.08, 0.3, 0xffd23a, px, LIFT.y - 0.17, 0.75, 0.03));
-    for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; this.lift.add(rb(0.7, h, 2.4, 0xe2dcf5, px + 4.85 + (2 - k) * 0.7, h / 2, 2.4, Math.min(0.1, h * 0.3))); }
-    for (const dx of [-4, 4]) for (const z of [0.9, 3.9]) { const pole = cyl(0.13, 0.13, 3.4, 0xfff6e8); pole.position.set(px + dx, LIFT.y + 1.6, z); this.lift.add(pole); }
-    this.lift.add(awning(9.4, 3.8, 0x4f9be0, px, LIFT.y + 3.4, 2.4));
-    const sign = this.textSprite('Exit', '#E4505D'); sign.position.set(px, 7.6, 3.2); this.lift.add(sign);
+    for (let u = 2; u < RUN; u += 1.5) { const p = this.exitPath(u); const fin = new THREE.Mesh(box, lambert(0xffd23a)); fin.scale.set(1, 0.12, 0.18); fin.position.copy(p).add(new THREE.Vector3(0, 0.02, 0)); this.lift.add(fin); }
+    // The exit platform, the same white deck as the boarding platform, with steps down at the far end.
+    const px = x0 + EXIT.stop, deck = new THREE.Mesh(box, lambert(0xfffdf6)); deck.scale.set(9, LIFT.y - 0.2, 3.6); deck.position.set(px, (LIFT.y - 0.2) / 2, 2.4); deck.receiveShadow = true; deck.castShadow = true;
+    const stripe = new THREE.Mesh(box, lambert(0xffd23a)); stripe.scale.set(9, 0.06, 0.3); stripe.position.set(px, LIFT.y - 0.17, 0.75);
+    this.lift.add(deck, stripe);
+    for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(box, lambert(0xe9e4f5)); const h = (LIFT.y - 0.2) * (k + 1) / 4; st.scale.set(0.7, h, 2.4); st.position.set(px + 4.85 + (2 - k) * 0.7, h / 2, 2.4); st.receiveShadow = true; this.lift.add(st); }
+    for (const dx of [-4, 4]) { const pole = new THREE.Mesh(box, lambert(0xffffff)); pole.scale.set(0.25, 3.2, 0.25); pole.position.set(px + dx, LIFT.y + 1.4, 3.6); this.lift.add(pole); }
+    const sign = this.textSprite('Exit', '#E4505D'); sign.position.set(px, 4.6, 3.2); this.lift.add(sign);
     this.exitInfo = { x0, px };
   }
 
@@ -316,12 +314,12 @@ export class World {
       let prev = null;
       for (const h of beatHits(song)) {
         const p = new THREE.Vector3(h.beat * BEAT_LEN, heightAt(song, Math.min(len - 0.001, h.beat)) + Y[h.kind], -3);
-        const mat = own(0xfff3c4, { emissive: 0x000000, roughness: 0.4 });
-        const s = new THREE.Mesh(starGeometry(), mat); s.scale.setScalar(h.kind === 'hat' ? 0.28 : 0.45); s.position.copy(p); this.decor.add(s);
+        const mat = new THREE.MeshLambertMaterial({ color: 0xfff3c4, emissive: 0x000000 });
+        const s = new THREE.Mesh(box, mat); s.scale.setScalar(h.kind === 'hat' ? 0.3 : 0.5); s.rotation.z = Math.PI / 4; s.position.copy(p); this.decor.add(s);
         const item = { beat: h.beat, mat, soft: h.kind === 'hat', line: null };
         if (prev && Math.floor(prev.beat / BEATS_PER_BAR) === Math.floor(h.beat / BEATS_PER_BAR) && prev.p.distanceTo(p) > 0.01) {
           const d = p.clone().sub(prev.p), lineMat = new THREE.MeshBasicMaterial({ color: 0x8c86c9, fog: false });
-          const line = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 5).rotateZ(Math.PI / 2), lineMat); line.scale.set(d.length(), 1, 1); line.position.copy(prev.p).add(d.clone().multiplyScalar(0.5));
+          const line = new THREE.Mesh(box, lineMat); line.scale.set(d.length(), 0.05, 0.05); line.position.copy(prev.p).add(d.clone().multiplyScalar(0.5));
           line.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), d.normalize()); this.decor.add(line); item.line = lineMat;
         }
         this.constellation.push(item); prev = { beat: h.beat, p };
@@ -341,60 +339,53 @@ export class World {
   star(i = 0) {
     const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
     pivot.position.y = 6 + (i % 3) * 1.6;
-    const mat = own(0xfff3c4, { emissive: 0xffe08a, emissiveIntensity: 0.5, roughness: 0.4 });
-    const core = new THREE.Mesh(starGeometry(), mat); core.scale.setScalar(0.85); pivot.add(core);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xfff3c4, emissive: 0xffe08a, emissiveIntensity: 0.5 });
+    const core = new THREE.Mesh(box, mat); core.scale.setScalar(0.8); pivot.add(core);
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const arm = new THREE.Mesh(box, mat); arm.scale.set(x ? 0.9 : 0.4, y ? 0.9 : 0.4, 0.4); arm.position.set(x * 0.6, y * 0.6, 0); pivot.add(arm); }
     // The glint: two thin crossed rays that flare on the beat.
     const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, fog: false });
-    const glint = new THREE.Group(); for (const r of [Math.PI / 4, -Math.PI / 4]) { const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.2, 4).rotateZ(Math.PI / 2), glintMat); ray.rotation.z = r; glint.add(ray); }
+    const glint = new THREE.Group(); for (const r of [Math.PI / 4, -Math.PI / 4]) { const ray = new THREE.Mesh(box, glintMat); ray.scale.set(3.2, 0.08, 0.08); ray.rotation.z = r; glint.add(ray); }
     pivot.add(glint);
     g.userData = { pivot, mat, glint, kind: 'star' }; return g;
   }
   // Starry night, loud bars: shooting stars streak down across the sky on every beat.
   meteor() {
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false })); body.add(head);
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.26, 4, 8).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xbfd4ff, transparent: true, opacity: 0.55, fog: false })); tail.position.x = -2.1; body.add(tail);
+    const head = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false })); head.scale.setScalar(0.45); body.add(head);
+    [0.32, 0.22, 0.12].forEach((w, k) => { const t = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0xbfd4ff, transparent: true, opacity: 0.75 - k * 0.22, fog: false })); t.scale.set(1.4, w, w); t.position.x = -0.9 - k * 1.4; body.add(t); });
     body.rotation.z = -0.5;
     g.userData = { body, kind: 'meteor' }; return g;
   }
 
   boat() {
     const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
-    const hull = rb(2.6, 0.6, 1.2, 0xfffdf6, 0, 0.3, 0, 0.26);
-    const keel = rb(2.2, 0.22, 1.0, 0x3d3a6b, 0, 0.05, 0, 0.1);
-    const mast = cyl(0.06, 0.06, 2.8, 0x3d3a6b, 6); mast.position.y = 2;
-    const sailShape = new THREE.Shape(); sailShape.moveTo(0, 0); sailShape.lineTo(1.4, 0); sailShape.lineTo(0, 2.0); sailShape.lineTo(0, 0);
-    const sail = mesh(new THREE.ExtrudeGeometry(sailShape, { depth: 0.06, bevelEnabled: false }), smat(0xff8fc7, { side: THREE.DoubleSide })); sail.position.set(0.08, 1.05, -0.03);
+    const hull = new THREE.Mesh(box, lambert(0xfffdf6)); hull.scale.set(2.6, 0.6, 1.2); hull.position.y = 0.3; hull.castShadow = true;
+    const keel = new THREE.Mesh(box, lambert(0x1b1540)); keel.scale.set(2.2, 0.2, 1.0); keel.position.y = 0.05;
+    const mast = new THREE.Mesh(box, lambert(0x3a3270)); mast.scale.set(0.12, 2.8, 0.12); mast.position.y = 2;
+    const sail = new THREE.Mesh(box, lambert(0xff8fc7)); sail.scale.set(1.3, 1.9, 0.08); sail.position.set(0.7, 2.1, 0); sail.castShadow = true;
     pivot.add(hull, keel, mast, sail); g.userData.pivot = pivot; g.userData.sail = sail; return g;
   }
   rabbit() {
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const b = mesh(new THREE.SphereGeometry(0.34, 8, 6), smat(0xfffdf6)); b.scale.set(1.1, 0.85, 0.8); b.position.y = 0.32;
-    const h = mesh(new THREE.SphereGeometry(0.22, 8, 6), smat(0xfffdf6)); h.position.set(0.36, 0.6, 0);
-    const e1 = mesh(new THREE.CapsuleGeometry(0.05, 0.25, 2, 6), smat(0xffb8dc)); e1.position.set(0.34, 0.92, 0.08);
-    const e2 = e1.clone(); e2.position.z = -0.08;
+    const b = new THREE.Mesh(box, lambert(0xfffdf6)); b.scale.set(0.7, 0.5, 0.45); b.position.y = 0.3; b.castShadow = true;
+    const h = new THREE.Mesh(box, lambert(0xfffdf6)); h.scale.set(0.35, 0.35, 0.35); h.position.set(0.4, 0.6, 0);
+    const e1 = new THREE.Mesh(box, lambert(0xffb8dc)); e1.scale.set(0.08, 0.35, 0.1); e1.position.set(0.38, 0.92, 0.1);
+    const e2 = e1.clone(); e2.position.z = -0.1;
     body.add(b, h, e1, e2); g.userData.body = body; return g;
   }
   fish() {
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const b = mesh(new THREE.SphereGeometry(0.3, 8, 6), smat(0xffd23a)); b.scale.set(1.2, 0.65, 0.45); b.position.y = 0.2;
-    const tail = mesh(new THREE.ConeGeometry(0.18, 0.3, 4).rotateZ(Math.PI / 2), smat(0xff8fc7)); tail.position.set(-0.44, 0.2, 0);
+    const b = new THREE.Mesh(box, lambert(0xffd23a)); b.scale.set(0.7, 0.35, 0.25); b.position.y = 0.2;
+    const tail = new THREE.Mesh(box, lambert(0xff8fc7)); tail.scale.set(0.25, 0.35, 0.1); tail.position.set(-0.45, 0.2, 0);
     body.add(b, tail); g.userData.body = body; return g;
   }
 
-  // Two tree shapes, both low-poly: a tiered pine and a round leafy tree.
   tree() {
     const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
-    this.treeN = (this.treeN || 0) + 1;
-    if (this.treeN % 2) {
-      const trunk = cyl(0.22, 0.3, 1.4, PALETTE.trunk, 6); trunk.position.y = 0.7; pivot.add(trunk);
-      [[1.7, 2.0, 1.9], [1.35, 1.8, 3.0], [0.95, 1.5, 4.0]].forEach(([r, h, y], i) => { const c = mesh(new THREE.ConeGeometry(r, h, 7), smat(i % 2 ? PALETTE.leafLight : PALETTE.leaf)); c.position.y = y; c.rotation.y = i; pivot.add(c); });
-    } else {
-      const trunk = cyl(0.2, 0.32, 2.2, PALETTE.trunk, 6); trunk.position.y = 1.1; pivot.add(trunk);
-      const crown = mesh(new THREE.IcosahedronGeometry(1.6, 0), smat(0x7cc96b)); crown.position.y = 3.2; crown.rotation.set(0.4, this.treeN, 0.2); pivot.add(crown);
-      const c2 = mesh(new THREE.IcosahedronGeometry(1.0, 0), smat(0xa6d65f)); c2.position.set(0.8, 2.7, 0.5); pivot.add(c2);
-    }
-    g.userData.pivot = pivot; return g;
+    const trunk = new THREE.Mesh(box, lambert(PALETTE.trunk)); trunk.scale.set(0.6, 2.4, 0.6); trunk.position.y = 1.2; trunk.castShadow = true;
+    const l1 = new THREE.Mesh(box, lambert(PALETTE.leaf)); l1.scale.set(2.4, 1.6, 2.4); l1.position.y = 3.0; l1.castShadow = true;
+    const l2 = new THREE.Mesh(box, lambert(PALETTE.leafLight)); l2.scale.set(1.5, 1.1, 1.5); l2.position.y = 4.2; l2.castShadow = true;
+    pivot.add(trunk, l1, l2); g.userData.pivot = pivot; return g;
   }
 
   setBooths(stations) {
@@ -405,14 +396,14 @@ export class World {
       const p = this.pathPoint(s), n = this.normalAt(s);
       const side = n.z < 0 ? 1 : -1; // put the booth on the far side of the path, so it faces the camera
       const g = new THREE.Group(); g.position.set(p.x + n.x * 4.2 * side, 0, p.z + n.z * 4.2 * side);
-      const base = rb(4.4, 0.3, 3.2, 0xf3f0ff, 0, 0.15, 0, 0.12);
-      const roof = awning(4.9, 3.7, st.color, 0, 3.15, 0);
-      const p1 = cyl(0.14, 0.14, 2.9, 0xfff6e8); p1.position.set(-2, 1.6, 1.3);
+      const base = new THREE.Mesh(box, lambert(0xfffdf6)); base.scale.set(4.4, 0.3, 3.2); base.position.y = 0.15; base.receiveShadow = true;
+      const roof = new THREE.Mesh(box, lambert(st.color)); roof.scale.set(4.8, 0.5, 3.6); roof.position.y = 3.2; roof.castShadow = true;
+      const p1 = new THREE.Mesh(box, lambert(0xffffff)); p1.scale.set(0.3, 2.9, 0.3); p1.position.set(-2, 1.6, 1.3);
       const p2 = p1.clone(); p2.position.x = 2;
-      const sign = this.textSprite(st.short, st.color); sign.position.set(0, 5.6, 0.6);
+      const sign = this.textSprite(st.short, st.color); sign.position.set(0, 4.4, 0.6);
       g.add(base, roof, p1, p2, sign);
-      for (const x of [-2.2, 2.2]) { const f = pennant(FLAG[(i * 2 + (x > 0 ? 1 : 0)) % FLAG.length]); f.position.set(x, 4.2, -1.5); g.add(f); }
-      if (!st.open) { const gate = rb(4, 0.25, 0.25, 0x3d3a6b, 0, 1.1, 1.5, 0.1); g.add(gate); }
+      for (const x of [-2.2, 2.2]) { const f = pennant(FLAG[(i * 2 + (x > 0 ? 1 : 0)) % FLAG.length]); f.position.set(x, 3.45, -1.5); g.add(f); }
+      if (!st.open) { const gate = new THREE.Mesh(box, lambert(0x3a3270)); gate.scale.set(4, 0.25, 0.25); gate.position.set(0, 1.1, 1.5); g.add(gate); }
       if (st.done) { const star = this.textSprite('✓ Done', '#2FA37A', 0.6); star.position.set(0, 2.2, 1.6); g.add(star); }
       this.booths.add(g); return { ...st, group: g };
     });
@@ -579,7 +570,7 @@ export class World {
     const cx = this.car.position.x;
     const inTunnel = this.mode === 'ride' && this.carAt == null && (this.coaster.userData.tunnels || []).some(t => cx > t.x0 - 1 && cx < t.x1 - 0.5);
     this.light += ((inTunnel ? 0.22 : 1) - this.light) * (this.reducedMotion ? 1 : Math.min(1, dt * 5));
-    this.hemi.intensity = 1.3 * this.light * (this.envLight || 1); this.sun.intensity = 2.4 * this.light * (this.envLight || 1);
+    this.hemi.intensity = 1.5 * this.light * (this.envLight || 1); this.sun.intensity = 2.0 * this.light * (this.envLight || 1);
     this.renderer.render(this.scene, this.camera);
     if (this.guideDock) this.renderDockedGuide();
     else if (this.guide.parent !== this.scene) { this.scene.add(this.guide); this.guide.rotation.set(0, 0, 0); }
@@ -676,25 +667,4 @@ function skyTexture() {
   };
   paint(new THREE.Color(PALETTE.haze));
   return { texture: t, paint };
-}
-
-// Rails, a spine and ties along a list of points (lift hill and brake run).
-function railSet(pts) {
-  const out = [];
-  for (const dz of [-0.62, 0.62]) out.push(tube(pts.map(p => p.clone().add(new THREE.Vector3(0, 0.05, dz))), 0.1, PALETTE.rail, 6));
-  out.push(tube(pts.map(p => p.clone().add(new THREE.Vector3(0, -0.34, 0))), 0.18, 0xff7a59, 6));
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], c = pts[i + 1], mid = a.clone().add(c).multiplyScalar(0.5), d = c.clone().sub(a);
-    const t = rb(0.34, 0.16, 1.7, i % 2 ? PALETTE.plank : 0xb98352, mid.x, mid.y - 0.14, 0, 0.05); t.rotation.z = Math.atan2(d.y, d.x); out.push(t);
-  }
-  return out;
-}
-// A striped barrel-vault awning: w along x, d along z, top at y.
-function awning(w, d, color, x, y, z) {
-  const g = new THREE.Group(), n = 8, r = d / 2;
-  for (let i = 0; i < n; i++) {
-    const seg = mesh(new THREE.CylinderGeometry(r, r, w, 2, 1, true, (i / n) * Math.PI, Math.PI / n), smat(i % 2 ? color : 0xfff6e8, { side: THREE.DoubleSide }));
-    seg.rotation.z = Math.PI / 2; g.add(seg);
-  }
-  g.scale.set(1, 0.55, 1); g.position.set(x, y - r * 0.55, z); return g;
 }

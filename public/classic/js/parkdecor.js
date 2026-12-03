@@ -2,13 +2,12 @@
 // and a Ferris wheel and carousel in the distance. Pure decoration for the park
 // (the coaster itself only ever shows the music), kept off the path, the booths and the coaster.
 import * as THREE from '../vendor/three.module.js';
-import { roundBox, smat } from './soft.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const mats = new Map();
-const mat = c => smat(c);
+const mat = c => { if (!mats.has(c)) mats.set(c, new THREE.MeshLambertMaterial({ color: c })); return mats.get(c); };
 function B(g, w, h, d, color, x, y, z, shadow = true) {
-  const m = new THREE.Mesh(roundBox(w, h, d), mat(color)); m.position.set(x, y, z);
+  const m = new THREE.Mesh(box, mat(color)); m.scale.set(w, h, d); m.position.set(x, y, z);
   m.castShadow = shadow; m.receiveShadow = true; g.add(m); return m;
 }
 const FLAG = [0xe4505d, 0xf08a2c, 0xe8b923, 0x2fa37a, 0x4b78db, 0x9b6bd6];
@@ -71,13 +70,13 @@ function ferrisWheel() {
   }
   for (let k = 0; k < 16; k++) {
     const a = (k / 16) * Math.PI * 2;
-    const spoke = B(wheel, 0.2, R, 0.2, 0xffffff, Math.cos(a) * R / 2, Math.sin(a) * R / 2, 0, false); spoke.rotation.z = a - Math.PI / 2;
+    const spoke = B(wheel, 0.25, R, 0.25, 0xffffff, Math.cos(a) * R / 2, Math.sin(a) * R / 2, 0, false); spoke.rotation.z = a - Math.PI / 2;
+    const rim = B(wheel, R * 0.42, 0.4, 0.4, 0xe4505d, Math.cos(a) * R, Math.sin(a) * R, 0, false); rim.rotation.z = a + Math.PI / 2;
   }
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.28, 6, 32), mat(0xe4505d)); wheel.add(rim);
   const cabins = [];
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2, cab = new THREE.Group(); cab.position.set(Math.cos(a) * R, Math.sin(a) * R, 1.2);
-    B(cab, 1.8, 1.6, 1.6, FLAG[k % FLAG.length], 0, -1.2, 0); cab.children[cab.children.length - 1].geometry = roundBox(1.8, 1.6, 1.6, 0.45); B(cab, 2, 0.2, 1.8, 0xffffff, 0, -0.35, 0);
+    B(cab, 1.8, 1.6, 1.6, FLAG[k % FLAG.length], 0, -1.2, 0); B(cab, 2, 0.2, 1.8, 0xffffff, 0, -0.35, 0);
     wheel.add(cab); cabins.push(cab);
   }
   B(g, 1.2, 1.2, 4, 0x1b1540, 0, R + 3, 0);

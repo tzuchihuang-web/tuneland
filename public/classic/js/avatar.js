@@ -1,6 +1,5 @@
 // Voxel characters: the player's rider, the shape-shifting guide cube, and the coaster car.
 import * as THREE from '../vendor/three.module.js';
-import { roundBox, smat } from './soft.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const mat = c => new THREE.MeshLambertMaterial({ color: c });
@@ -103,11 +102,11 @@ export function stepGuide(g, dt, instant) {
 }
 
 export function buildCar(color = '#FFD23A') {
-  // Soft low-poly car; the rider and the guide keep their block look.
   const g = new THREE.Group();
-  const shell = new THREE.Mesh(roundBox(1.8, 0.6, 1.35, 0.24), smat(color)); shell.position.y = 0.42; shell.castShadow = true; g.add(shell);
-  const nose = new THREE.Mesh(roundBox(0.42, 0.62, 1.3, 0.2), smat('#E0A91F')); nose.position.set(0.8, 0.6, 0); nose.castShadow = true; g.add(nose);
-  for (const x of [-0.55, 0.55]) for (const z of [-0.6, 0.6]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.14, 8), smat('#2E3A59')); w.rotation.x = Math.PI / 2; w.position.set(x, 0.12, z); g.add(w); }
+  g.add(cube(color, 1.7, 0.5, 1.3, 0, 0.45, 0));
+  g.add(cube('#ffffff', 0.2, 0.4, 1.3, 0.75, 0.85, 0));
+  g.add(cube('#2E3A59', 0.25, 0.25, 0.25, -0.55, 0.15, 0.5), cube('#2E3A59', 0.25, 0.25, 0.25, 0.55, 0.15, 0.5));
+  g.add(cube('#2E3A59', 0.25, 0.25, 0.25, -0.55, 0.15, -0.5), cube('#2E3A59', 0.25, 0.25, 0.25, 0.55, 0.15, -0.5));
   return g;
 }
 
