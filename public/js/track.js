@@ -25,11 +25,12 @@ export function heightOf(mel, beat, yOf) {
   }
   return curY;
 }
-// Voices sit on their own tracks: the bass low over the ground (same up = higher rule, on a compact scale),
-// the harmony on the melody's own scale so the two lines weave around each other.
+// Voices sit on their own tracks: the bass low over the ground on your left (same up = higher rule, on a compact scale),
+// the harmony right beside the melody on your right, and the accompaniment far left above the bass, both on the melody's own scale.
 export const VOICE_TRACK = {
-  bass: { z: -4.6, y: m => 0.5 + (m - 28) * 0.12 },
-  harmony: { z: 3.8, y: pitchY },
+  bass: { z: -4.4, y: m => 0.5 + (m - 28) * 0.12 },
+  harmony: { z: 3.6, y: pitchY },
+  chords: { z: -8.2, y: pitchY },
 };
 
 export function pointAt(song, beat) { return new THREE.Vector3(beat * BEAT_LEN, heightAt(song, beat), 0); }

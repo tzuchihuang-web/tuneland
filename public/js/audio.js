@@ -60,7 +60,7 @@ export class Engine {
     const jobs = [this.loadInstrument(song.instrument)];
     if (song.chords?.some(Boolean)) jobs.push(this.loadInstrument('piano'));
     if (song.voices?.bass) jobs.push(this.loadInstrument('bass'));
-    if (song.voices?.harmony) jobs.push(this.loadInstrument('harp'));
+    if (song.voices?.chords) jobs.push(this.loadInstrument('harp'));
     if (song.claps?.length) jobs.push(song.beatSound === 'drums' ? this.loadDrums() : this.loadClap());
     await Promise.all(jobs);
   }
@@ -144,15 +144,16 @@ export class Engine {
         const s = lap + k;
         if (s >= from && s < to) this.playBeat(k, at(s), (k % BEATS_PER_BAR === 0 ? 0.75 : 0.5) * Math.max(0.6, level(k)), song.beatSound);
       }
-      // Voices: bass on double bass, harmony on harp, both made from the chords.
-      for (const [voice, inst, gain] of [['bass', 'bass', 0.6], ['harmony', 'harp', 0.34]]) {
+      // Voices: bass on double bass, accompaniment on harp (both from the chords),
+      // harmony on the melody's own instrument, following the melody.
+      for (const [voice, inst, gain] of [['bass', 'bass', 0.6], ['chords', 'harp', 0.34], ['harmony', song.instrument, 0.5]]) {
         for (const n of voiceNotes(song, voice)) {
           const s = lap + n.start;
-          if (s >= from && s < to) this.playNote(n.midi, n.dur * spb * 0.95, at(s), inst, gain * level(n.start));
+          if (s >= from && s < to) for (const m of n.chord || [n.midi]) this.playNote(m, n.dur * spb * 0.95, at(s), inst, (n.chord ? gain * 0.62 : gain) * level(n.start));
         }
       }
-      // Chords: held under the melody for the whole bar.
-      (song.chords || []).forEach((id, bar) => {
+      // Chords: held under the melody for the whole bar, unless the accompaniment is playing them in a rhythm.
+      if (!song.voices?.chords) (song.chords || []).forEach((id, bar) => {
         const ch = CHORDS[id]; if (!ch) return;
         const s = lap + bar * BEATS_PER_BAR;
         if (s >= from && s < to) for (const midi of ch.notes) this.playNote(midi, BEATS_PER_BAR * spb * 0.98, at(s), 'piano', 0.26 * level(bar * BEATS_PER_BAR));

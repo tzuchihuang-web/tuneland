@@ -69,16 +69,33 @@ export const INSTRUMENTS = {
 };
 export const MELODY_INSTRUMENTS = Object.keys(INSTRUMENTS).filter(k => INSTRUMENTS[k].melody);
 
-// Voices station: extra parts made from the chords. Each style is a way of playing them.
-export const VOICE_STYLES = {
-  long: { label: 'Long notes', detail: 'one note held for the whole bar' },
-  broken: { label: 'Broken', detail: 'the chord notes one after another, one per beat' },
-  short: { label: 'Short', detail: 'a short note on every beat' },
-};
+// Voices station: the usual parts of an arrangement besides the melody.
+// Bass and accompaniment are made from the chords; the harmony line follows the melody.
+// Each voice has its own ways of playing (styles). instrument null = the melody's own instrument.
 export const VOICES = {
-  bass: { label: 'Bass', instrument: 'bass', color: '#7A5232', detail: 'the lowest notes, played on double bass' },
-  harmony: { label: 'Harmony', instrument: 'harp', color: '#E36FA8', detail: 'a second line in the middle, played on harp' },
+  bass: { label: 'Bass', instrument: 'bass', color: '#7A5232', side: 'low on your left',
+    detail: 'The lowest part, on double bass. It plays the root of each chord, the note the chord is named after.',
+    styles: {
+      roots: { label: 'Roots', detail: 'the root, held for the whole bar' },
+      fifths: { label: 'Root and fifth', detail: 'root on beats 1 and 3, the fifth on 2 and 4' },
+      walking: { label: 'Walking', detail: 'a note on every beat, stepping toward the next chord' },
+    } },
+  chords: { label: 'Accompaniment', instrument: 'harp', color: '#E36FA8', side: 'on your far left, above the bass',
+    detail: 'Your chords played in a rhythm on harp, instead of held. It takes over from the held chords.',
+    styles: {
+      arpeggio: { label: 'Arpeggio', detail: 'the chord notes one at a time, up and down, every half beat' },
+      beat: { label: 'On the beat', detail: 'the whole chord, short, on every beat' },
+      offbeat: { label: 'Off the beat', detail: 'the whole chord between the beats, like ska or reggae' },
+    } },
+  harmony: { label: 'Harmony', instrument: null, color: '#1E9AAE', side: 'right beside your melody',
+    detail: 'A second tune that follows your melody a few notes away, on the same instrument.',
+    styles: {
+      below: { label: 'A third below', detail: 'two scale notes under each melody note' },
+      above: { label: 'A third above', detail: 'two scale notes over each melody note' },
+      octave: { label: 'An octave below', detail: 'the same tune, eight notes lower' },
+    } },
 };
+export const VOICE_IDS = Object.keys(VOICES);
 
 export const ENVIRONMENTS = {
   meadow: { label: 'Meadow', available: true },

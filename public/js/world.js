@@ -1,6 +1,6 @@
 // The 3D world: meadow, park path with station booths, and the player's coaster.
 import * as THREE from '../vendor/three.module.js';
-import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS, VOICES } from './config.js';
+import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS, VOICES, VOICE_IDS } from './config.js';
 import { buildTrack, buildVoiceTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide, buildPartner } from './avatar.js';
 import { totalBeats } from './song.js';
@@ -20,6 +20,7 @@ const ENV_LOOK = {
   stars: { floor: [0x332b78, 0x2d266e], path: 0xd8d0ff, fog: 0x2a2466, haze: 0x7a5cc8, top: 0x120d3a, low: 0x2b2275, light: 0.55 },
 };
 const LIFT = { x0: -9, x1: -0.5, y: 1.55 }; // boarding level and where the lift hill starts
+const EXIT = { run: 14, stop: 19, end: 25 }; // past the last note: brake run length, where the car stops, track end
 
 export class World {
   constructor(canvas) {
@@ -203,7 +204,42 @@ export class World {
       for (const z of [-0.62, 0.62]) { const r = new THREE.Mesh(box, lambert(PALETTE.rail)); r.scale.set(dir.length() + 0.02, 0.16, 0.16); r.position.copy(mid).add(new THREE.Vector3(0, 0.05, z)); r.quaternion.copy(q); this.lift.add(r); }
     }
     const pil = new THREE.Mesh(box, lambert(PALETTE.pillar)); const ph = Math.max(0.2, top.y - 0.4); pil.scale.set(0.5, ph, 0.5); pil.position.set(-1.2, ph / 2, 0); this.lift.add(pil);
+    this.buildExit(song);
   }
+
+  // After the last note the track runs on: a brake run eases down (or up) to platform height and
+  // ends at the exit platform, where you step out of the car.
+  buildExit(song) {
+    const len = totalBeats(song), x0 = len * BEAT_LEN, y0 = heightAt(song, len - 0.001), yP = LIFT.y + 0.25;
+    const RUN = EXIT.run, END = EXIT.end;
+    this.exitPath = u => { // u = distance past the last note
+      const k = Math.min(1, u / RUN), e = k * k * (3 - 2 * k);
+      return new THREE.Vector3(x0 + u, y0 + (yP - y0) * e, 0);
+    };
+    const steps = 40;
+    for (let i = 0; i < steps; i++) {
+      const a = this.exitPath(i / steps * END), c = this.exitPath((i + 1) / steps * END), mid = a.clone().add(c).multiplyScalar(0.5);
+      const dir = c.clone().sub(a), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), dir.clone().normalize());
+      const plank = new THREE.Mesh(box, lambert(i % 2 ? PALETTE.plank : 0xb98352)); plank.scale.set(dir.length() + 0.02, 0.22, 1.7); plank.position.copy(mid).add(new THREE.Vector3(0, -0.12, 0)); plank.quaternion.copy(q);
+      this.lift.add(plank);
+      for (const z of [-0.62, 0.62]) { const r = new THREE.Mesh(box, lambert(PALETTE.rail)); r.scale.set(dir.length() + 0.02, 0.16, 0.16); r.position.copy(mid).add(new THREE.Vector3(0, 0.05, z)); r.quaternion.copy(q); this.lift.add(r); }
+      if (i % 4 === 0 && mid.y > 0.6) { const pil = new THREE.Mesh(box, lambert(PALETTE.pillar)); pil.scale.set(0.3, mid.y - 0.2, 0.3); pil.position.set(mid.x, (mid.y - 0.2) / 2, 0); this.lift.add(pil); }
+    }
+    // Yellow brake fins between the rails on the run-in.
+    for (let u = 2; u < RUN; u += 1.5) { const p = this.exitPath(u); const fin = new THREE.Mesh(box, lambert(0xffd23a)); fin.scale.set(1, 0.12, 0.18); fin.position.copy(p).add(new THREE.Vector3(0, 0.02, 0)); this.lift.add(fin); }
+    // The exit platform, the same white deck as the boarding platform, with steps down at the far end.
+    const px = x0 + EXIT.stop, deck = new THREE.Mesh(box, lambert(0xfffdf6)); deck.scale.set(9, LIFT.y - 0.2, 3.6); deck.position.set(px, (LIFT.y - 0.2) / 2, 2.4); deck.receiveShadow = true; deck.castShadow = true;
+    const stripe = new THREE.Mesh(box, lambert(0xffd23a)); stripe.scale.set(9, 0.06, 0.3); stripe.position.set(px, LIFT.y - 0.17, 0.75);
+    this.lift.add(deck, stripe);
+    for (let k = 0; k < 3; k++) { const st = new THREE.Mesh(box, lambert(0xe9e4f5)); const h = (LIFT.y - 0.2) * (k + 1) / 4; st.scale.set(0.7, h, 2.4); st.position.set(px + 4.85 + (2 - k) * 0.7, h / 2, 2.4); st.receiveShadow = true; this.lift.add(st); }
+    for (const dx of [-4, 4]) { const pole = new THREE.Mesh(box, lambert(0xffffff)); pole.scale.set(0.25, 3.2, 0.25); pole.position.set(px + dx, LIFT.y + 1.4, 3.6); this.lift.add(pole); }
+    const sign = this.textSprite('Exit', '#E4505D'); sign.position.set(px, 4.6, 3.2); this.lift.add(sign);
+    this.exitInfo = { x0, px };
+  }
+
+  // The ride is over: the car rolls onto the exit platform and you step out. Calls done() once you stand on it.
+  arrive(done) { this.exit = { t: 0, phase: 'roll', done }; this.offCar = false; }
+  clearExit() { this.exit = null; this.offCar = false; }
 
   // Walk from the end of the path, up the platform steps and into the car. Calls done() when seated.
   // Fly from where you stand to distance s along the path (used by the route map).
@@ -240,7 +276,7 @@ export class World {
     const env = this.env;
     // Loud & Soft: each bar's level decides how busy the park is beside it.
     // Soft = no trees (or boats), medium = 1, loud = 5 plus rabbits (or fish) that hop on the beat.
-    const spots = [[2, 6.5], [1, -6.5], [3, 9.5], [0.5, -9.5], [2.5, 12.5], [1.5, -12.5]];
+    const spots = [[2, 10], [1, -11.5], [3, 13], [0.5, -14.5], [2.5, 16], [1.5, -17.5]];
     for (let bar = 0; bar < song.bars; bar++) {
       const level = song.dyn?.[bar] || 2, count = [0, 0, 1, 5][level];
       for (let k = 0; k < count; k++) {
@@ -248,14 +284,14 @@ export class World {
         const t = env === 'water' ? this.boat() : env === 'stars' ? this.crystal() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
         this.decor.add(t); this.trees.push(t);
       }
-      if (level === 3) for (const z of [5.4, -3.6]) {
+      if (level === 3) for (const z of [7.4, -6.3]) {
         const cr = env === 'water' ? this.fish() : env === 'stars' ? this.lantern() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
         this.decor.add(cr); this.critters.push(cr);
       }
     }
     // Voices: a track per voice, with a partner riding it.
     this.voiceRiders = [];
-    for (const voice of ['bass', 'harmony']) {
+    for (const voice of VOICE_IDS) {
       const vt = buildVoiceTrack(song, voice); if (!vt) continue;
       this.decor.add(vt);
       const rider = buildPartner(VOICES[voice].color, voice); this.decor.add(rider);
@@ -359,7 +395,18 @@ export class World {
     const b = Math.max(0, Math.min(beat, len - 0.001));
     // Car follows the rail: forward = time, up = pitch.
     const p = pointAt(song, b), t = tangentAt(song, b);
-    if (this.carAt !== null && this.carAt !== undefined && this.liftPath) {
+    if (this.exit || this.offCar) {
+      // Rolling onto the exit platform, slowing to a stop; then you step out onto the deck.
+      const ex = this.exit;
+      if (ex && ex.phase === 'roll') {
+        ex.t = Math.min(1, ex.t + dt / (this.reducedMotion ? 0.6 : 3.4));
+        if (ex.t >= 1) { ex.phase = 'step'; ex.t = 0; this.offCar = true; this.walker.position.copy(this.car.position); }
+      }
+      const e = ex && ex.phase === 'roll' ? 1 - Math.pow(1 - ex.t, 2.2) : 1;
+      const u = EXIT.stop * e, a = this.exitPath(u), c = this.exitPath(u + 0.05);
+      this.car.position.copy(a).add(new THREE.Vector3(0, 0.15, 0));
+      this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), c.sub(a).normalize());
+    } else if (this.carAt !== null && this.carAt !== undefined && this.liftPath) {
       // Before a ride the car waits on the lift (carAt 0 = platform, 1 = top of the lift).
       const a = this.liftPath(this.carAt), c = this.liftPath(Math.min(1, this.carAt + 0.02));
       this.car.position.copy(a).add(new THREE.Vector3(0, 0.15, 0));
@@ -405,6 +452,15 @@ export class World {
           u.armL.position.set(-0.37, 0.72, 0); u.armR.position.set(0.37, 0.72, 0);
           f.done && f.done();
         }
+      } else if (this.offCar) {
+        // Out of the car, across to the middle of the platform, then turn to face the park.
+        const ex = this.exit, from = this.car.position.clone().setY(LIFT.y), to = new THREE.Vector3(this.exitInfo.px + 1, LIFT.y, 2.6);
+        if (ex && ex.phase === 'step') {
+          ex.t = Math.min(1, ex.t + dt / (this.reducedMotion ? 0.4 : 1.3));
+          const k = ex.t, pos = from.clone().lerp(to, k); pos.y = LIFT.y + 0.15 + Math.sin(Math.PI * Math.min(1, k * 2)) * 0.35 * (k < 0.5 ? 1 : 0);
+          this.walker.position.copy(pos); this.walker.rotation.y = Math.atan2(to.x - from.x, to.z - from.z); moving = 1;
+          if (ex.t >= 1) { const done = ex.done; this.exit = null; done && done(); }
+        } else { this.walker.position.copy(to); this.walker.rotation.y += (0 - this.walker.rotation.y) * Math.min(1, dt * 4); }
       } else if (this.boarding) {
         // Up the steps, across the platform, into the car.
         const bd = this.boarding; bd.t = Math.min(1, bd.t + dt / (this.reducedMotion ? 0.6 : 2.2));
@@ -441,8 +497,8 @@ export class World {
     this.guide.visible = this.mode === 'hub' || !!this.guideDock;
     if (this.guideDock) this.guide.visible = true;
     stepGuide(this.guide, dt, this.reducedMotion);
-    this.park.visible = park; if (this.walker) this.walker.visible = park && !this.seated;
-    if (this.rider) this.rider.visible = !park || !!this.seated;
+    this.park.visible = park; if (this.walker) this.walker.visible = (park && !this.seated) || !!this.offCar;
+    if (this.rider) this.rider.visible = (!park || !!this.seated) && !this.offCar;
     if (this.mode === 'portrait' && this.walker && !this.reducedMotion) this.walker.rotation.y = Math.sin(performance.now() / 1400) * 0.5;
 
     this.updateCamera(dt, b, len, opts);
@@ -500,12 +556,26 @@ export class World {
       x = span < room ? span / 2 - pad / 2 : Math.max(halfW - 2 - pad, Math.min(span - halfW + 2, x));
       const yMid = this.song.melody.length ? (Math.max(...this.song.melody.map(n => heightAt(this.song, n.start))) + 2) / 2 + 1 : 4;
       pos.set(x, yMid + 3, dist); look.set(x, yMid, 0);
+    } else if (this.offCar && this.exitInfo) {
+      // On the exit platform: a three-quarter view of you beside the parked car.
+      const x = this.exitInfo.px; pos.set(x - 6, LIFT.y + 6, 13); look.set(x, LIFT.y + 0.8, 1.6);
     } else { // ride: third person, behind and above the car
-      // Behind and above the car, measured horizontally so steep climbs never drop the camera under the rail.
-      const back = pointAt(this.song, Math.max(0, b - 2.5)), ahead = pointAt(this.song, Math.min(len, b + 2));
-      pos.set(this.car.position.x - 7, Math.max(back.y, this.car.position.y) + 4.2, 0);
-      look.set(ahead.x, (ahead.y + this.car.position.y) / 2 + 1, 0);
+      // Aim at the car itself (not the track far ahead), so a steep drop never leaves the car out of frame.
+      // The camera sits just left of the melody track, high enough to see the voice tracks on both sides,
+      // and never lower than the rail behind it, so it does not clip through the track on a climb.
+      const c = this.car.position, BACK = 9;
+      const railBehind = c.x - BACK > 0 && c.x - BACK < len * BEAT_LEN ? heightAt(this.song, (c.x - BACK) / BEAT_LEN) : c.y;
+      pos.set(c.x - BACK, Math.max(c.y + 5.2, railBehind + 2.6), -0.6);
+      look.set(c.x + 4.5, c.y + 0.4, -0.6);
     }
+    if (this.mode === 'ride' && !opts.snap && !this.reducedMotion) {
+      // Position follows gently; the aim follows fast, so the car stays in view even when it drops quickly.
+      this.camPos.lerp(pos, Math.min(1, dt * 3)); this.camLook.lerp(look, Math.min(1, dt * 9));
+      this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
+      const fov = this.offCar ? 42 : 55; if (Math.abs(this.camera.fov - fov) > 0.1) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 3); this.camera.updateProjectionMatrix(); }
+      return;
+    }
+    if (this.camera.fov !== (this.mode === 'ride' ? 55 : 42)) { this.camera.fov = this.mode === 'ride' ? 55 : 42; this.camera.updateProjectionMatrix(); }
     const k = opts.snap || this.reducedMotion ? 1 : Math.min(1, dt * 4);
     this.camPos.lerp(pos, k); this.camLook.lerp(look, k);
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);

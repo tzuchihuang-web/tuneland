@@ -1,8 +1,8 @@
 // Song data model: the only source of truth for the coaster.
-import { SCALE_FULL, TEMPO, BEATS_PER_BAR, CHORDS, INSTRUMENTS, ENVIRONMENTS, VOICE_STYLES } from './config.js';
+import { SCALE_FULL, TEMPO, BEATS_PER_BAR, CHORDS, INSTRUMENTS, ENVIRONMENTS, VOICES } from './config.js';
 
 export function emptySong() {
-  return { v: 3, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill(''), voices: { bass: '', harmony: '' }, beatSound: 'clap', remixOf: '' };
+  return { v: 3, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill(''), voices: { bass: '', chords: '', harmony: '' }, beatSound: 'clap', remixOf: '' };
 }
 
 // Original demo melody "Meadow Steps". Notes are {start, dur, midi} in beats.
@@ -100,7 +100,7 @@ export function clampSong(raw) {
   s.instrument = INSTRUMENTS[s.instrument]?.melody ? s.instrument : 'piano';
   s.env = ENVIRONMENTS[s.env] ? s.env : 'meadow';
   const v = s.voices || {};
-  s.voices = { bass: VOICE_STYLES[v.bass] ? v.bass : '', harmony: VOICE_STYLES[v.harmony] ? v.harmony : '' };
+  s.voices = migrateVoices(v);
   s.beatSound = s.beatSound === 'drums' ? 'drums' : 'clap';
   s.remixOf = String(s.remixOf || '').slice(0, 30);
   s.title = String(s.title || '').slice(0, 40);
@@ -119,24 +119,48 @@ export function clampSong(raw) {
 
 export const cloneSong = s => JSON.parse(JSON.stringify(s));
 
-// Voices station: the bass and harmony parts are made from each bar's chord, in the chosen style.
-// A bar without a chord is a rest for the voices.
+// Songs saved before the voices were reworked used long/broken/short for a chord-based bass and harmony.
+const OLD_BASS = { long: 'roots', broken: 'fifths', short: 'roots' }, OLD_HARM = { long: 'beat', broken: 'arpeggio', short: 'beat' };
+export function migrateVoices(v = {}) {
+  const ok = (voice, style) => (VOICES[voice].styles[style] ? style : '');
+  const old = !('chords' in v) && ['long', 'broken', 'short'].includes(v.harmony);
+  return {
+    bass: ok('bass', OLD_BASS[v.bass] || v.bass),
+    chords: old ? OLD_HARM[v.harmony] : ok('chords', v.chords),
+    harmony: old ? '' : ok('harmony', v.harmony),
+  };
+}
+
+// Every C major note from C2 to C8, for moving a melody note by scale steps.
+const MAJOR = []; for (let m = 36; m <= 108; m++) if ([0, 2, 4, 5, 7, 9, 11].includes(m % 12)) MAJOR.push(m);
+const scaleStep = (m, k) => { const i = MAJOR.indexOf(m); return i < 0 ? m : MAJOR[Math.max(0, Math.min(MAJOR.length - 1, i + k))]; };
+
+// Voices station. Bass and accompaniment are made from each bar's chord (a bar without one is a rest);
+// the harmony line follows the melody. A note may carry `chord` (several notes struck together);
+// its `midi` is then the middle note, which is what the track follows.
 export function voiceNotes(song, voice) {
   const style = song.voices?.[voice]; if (!style) return [];
-  const out = [];
-  (song.chords || []).forEach((id, bar) => {
+  if (voice === 'harmony') {
+    return song.melody.map(n => ({ ...n, midi: style === 'octave' ? n.midi - 12 : scaleStep(n.midi, style === 'above' ? 2 : -2) }));
+  }
+  const out = [], chords = song.chords || [];
+  chords.forEach((id, bar) => {
     const ch = CHORDS[id]; if (!ch) return;
-    const b0 = bar * BEATS_PER_BAR;
+    const b0 = bar * BEATS_PER_BAR, [r, t, f] = ch.notes;
     if (voice === 'bass') {
-      const root = ch.notes[0] - 12, fifth = root + 7, oct = root + 12;
-      if (style === 'long') out.push({ start: b0, dur: 4, midi: root });
-      if (style === 'broken') [root, fifth, oct, fifth].forEach((m, k) => out.push({ start: b0 + k, dur: 1, midi: m }));
-      if (style === 'short') for (let k = 0; k < 4; k++) out.push({ start: b0 + k, dur: 0.5, midi: root });
+      const root = r - 12, fifth = f - 12;
+      if (style === 'roots') out.push({ start: b0, dur: 4, midi: root });
+      if (style === 'fifths') [root, fifth, root, fifth].forEach((m, k) => out.push({ start: b0 + k, dur: 1, midi: m }));
+      if (style === 'walking') {
+        const next = CHORDS[chords[bar + 1]], nr = next ? next.notes[0] - 12 : root;
+        const approach = nr === root ? fifth : nr > root ? nr - 1 : nr + 1; // a half step before the next chord's root
+        [root, t - 12, fifth, approach].forEach((m, k) => out.push({ start: b0 + k, dur: 1, midi: m }));
+      }
     } else {
-      const t = ch.notes.map(m => m + 12);
-      if (style === 'long') out.push({ start: b0, dur: 4, midi: t[1] });
-      if (style === 'broken') [t[0], t[1], t[2], t[1]].forEach((m, k) => out.push({ start: b0 + k, dur: 1, midi: m }));
-      if (style === 'short') for (let k = 0; k < 4; k++) out.push({ start: b0 + k, dur: 0.5, midi: t[2] });
+      const notes = [r, t, f];
+      if (style === 'arpeggio') [r, t, f, r + 12, f, t, r, t].forEach((m, k) => out.push({ start: b0 + k / 2, dur: 0.5, midi: m }));
+      if (style === 'beat') for (let k = 0; k < 4; k++) out.push({ start: b0 + k, dur: 0.5, midi: t, chord: notes });
+      if (style === 'offbeat') for (let k = 0; k < 4; k++) out.push({ start: b0 + k + 0.5, dur: 0.5, midi: t, chord: notes });
     }
   });
   return out;
@@ -148,7 +172,7 @@ export function encodeSong(song, author) {
     t: song.title, b: song.bars, p: song.bpm, i: song.instrument, e: song.env,
     m: song.melody.map(n => [n.start * 2, n.dur * 2, n.midi]), a: author || null,
     d: song.dyn.join(''), k: song.claps, c: song.chords.join('.'),
-    vb: song.voices?.bass || '', vh: song.voices?.harmony || '', bs: song.beatSound === 'drums' ? 'd' : '', r: song.remixOf || '',
+    vb: song.voices?.bass || '', vc: song.voices?.chords || '', vm: song.voices?.harmony || '', bs: song.beatSound === 'drums' ? 'd' : '', r: song.remixOf || '',
   };
   return toBase64Url(JSON.stringify(data));
 }
@@ -156,7 +180,7 @@ export function decodeSong(text) {
   const d = JSON.parse(fromBase64Url(text));
   const song = clampSong({ title: d.t, bars: d.b, bpm: d.p, instrument: d.i, env: d.e, melody: (d.m || []).map(([s, l, m]) => ({ start: s / 2, dur: l / 2, midi: m })),
     dyn: d.d ? String(d.d).split('').map(Number) : undefined, claps: d.k || [], chords: d.c ? String(d.c).split('.') : undefined,
-    voices: { bass: d.vb || '', harmony: d.vh || '' }, beatSound: d.bs === 'd' ? 'drums' : 'clap', remixOf: d.r || '' });
+    voices: 'vh' in d ? { bass: d.vb || '', harmony: d.vh || '' } : { bass: d.vb || '', chords: d.vc || '', harmony: d.vm || '' }, beatSound: d.bs === 'd' ? 'drums' : 'clap', remixOf: d.r || '' });
   return { song, author: d.a || null };
 }
 
