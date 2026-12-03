@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Tuneland art style preview</title>
+<style>
+@font-face { font-family: "Manrope"; src: url("../fonts/manrope-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; }
+html, body { margin: 0; height: 100%; overflow: hidden; font-family: Manrope, system-ui, sans-serif; color: #1b1540; }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.note { position: fixed; top: 14px; left: 14px; max-width: 320px; background: rgba(255,253,246,.92); border-radius: 14px; padding: 12px 14px; font-size: 14px; line-height: 1.45; box-shadow: 0 6px 20px rgba(27,21,64,.15); }
+.note h1 { font-size: 16px; margin: 0 0 4px; }
+.note p { margin: 0; }
+.bar { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; background: #fffdf6; border-radius: 999px; padding: 6px; box-shadow: 0 6px 20px rgba(27,21,64,.18); }
+.bar button { font: inherit; font-weight: 700; border: 2px solid #1b1540; background: #fffdf6; color: #1b1540; border-radius: 999px; padding: 8px 16px; cursor: pointer; }
+.bar button[aria-pressed="true"] { background: #1b1540; color: #fffdf6; }
+.bar button:focus-visible { outline: 3px solid #ff7a59; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Preview of the new Tuneland art style: a station, a stretch of coaster track, trees and the guide"></canvas>
+<div class="note"><h1>Art style preview</h1><p>Soft low-poly instead of voxels. This page is separate from the game. Drag to look around.</p></div>
+<div class="bar" role="group" aria-label="Camera">
+  <button data-view="park" aria-pressed="true">Park view</button>
+  <button data-view="ride" aria-pressed="false">Ride view</button>
+  <button data-view="side" aria-pressed="false">Side view</button>
+  <button data-view="stars" aria-pressed="false">Starry night</button>
+</div>
+<script type="module" src="style.js"></script>
+</body>
+</html>
