@@ -975,6 +975,8 @@ function buildYourOwn() {
 function leaveShare() {
   window.history.replaceState(null, '', location.pathname);
   engine.stop();
+  // Off the exit platform and back to the park entrance, at the first stop.
+  world.clearExit(); world.seated = false; world.boarding = null; world.carAt = 0; world.walkTarget = null; world.walkS = spot(STATIONS[0]);
   if (P.created && pendingRemix) { P.song = S.cloneSong(pendingRemix.song); P.song.remixOf = pendingRemix.author?.n || 'a friend'; if (envLocked(ENVIRONMENTS[P.song.env] || {})) P.song.env = 'meadow'; P.stations = {}; pendingRemix = null; save(); award('remixer'); return goHub(); }
   if (P.created) return goHub();
   startSetup();
