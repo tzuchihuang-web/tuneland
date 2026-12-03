@@ -1,5 +1,5 @@
 // Theme-park dressing for the queue path: bunting, planters, benches, snack carts, balloons,
-// an entrance gate, and a Ferris wheel and carousel in the distance. Pure decoration for the park
+// and a Ferris wheel and carousel in the distance. Pure decoration for the park
 // (the coaster itself only ever shows the music), kept off the path, the booths and the coaster.
 import * as THREE from '../vendor/three.module.js';
 
@@ -100,21 +100,13 @@ function carousel() {
   g.userData.spin = (dt, t) => { top.rotation.y += dt * 0.25; horses.forEach((b, k) => { b.position.y = Math.sin(t * 2 + k) * 0.35; }); };
   return g;
 }
-function gate(textSprite) {
-  const g = new THREE.Group();
-  for (const z of [-3.4, 3.4]) { B(g, 1.4, 6, 1.4, 0xfffdf6, 0, 3, z); B(g, 1.8, 0.8, 1.8, 0xe4505d, 0, 6.3, z); B(g, 0.9, 0.9, 0.9, 0xffd23a, 0, 7.1, z); }
-  B(g, 1, 1, 8.2, 0x1b1540, 0, 5.4, 0);
-  const sign = textSprite('Tuneland', '#E4505D', 1.4); sign.position.set(0.6, 6.6, 0); g.add(sign);
-  return g;
-}
-
 // world: the World instance (path curve, booth spots, text sprites). Returns { group, landmarks, spinners }.
 export function dressPark(world, W) {
   const group = new THREE.Group(), landmarks = new THREE.Group(), spinners = [];
   const pts = world.pathPts, L = world.pathLen;
   const boothAt = world.spotS.slice(0, -1).map(s => { const p = world.pathPoint(s), n = world.normalAt(s), side = n.z < 0 ? 1 : -1; return new THREE.Vector3(p.x + n.x * 4.2 * side, 0, p.z + n.z * 4.2 * side); });
   // Clear of every stretch of path, of the booths and of the coaster's strip along z = 0.
-  const clear = (x, z, r) => pts.every(p => (p.x - x) ** 2 + (p.z - z) ** 2 >= r * r) && boothAt.every(b => (b.x - x) ** 2 + (b.z - z) ** 2 >= 16) && z > 9;
+  const clear = (x, z, r) => pts.every(p => (p.x - x) ** 2 + (p.z - z) ** 2 >= r * r) && boothAt.every(b => (b.x - x) ** 2 + (b.z - z) ** 2 >= 16) && z > 19;
   const nearSpot = s => world.spotS.some(v => Math.abs(v - s) < 4.5);
   const face = (obj, n) => { obj.rotation.y = Math.atan2(n.x, n.z); };
   let k = 0;
@@ -145,12 +137,9 @@ export function dressPark(world, W) {
       const item = ds < 0 ? bench() : bin(); item.position.set(x, 0, z); face(item, n.clone().multiplyScalar(-side)); group.add(item);
     }
   });
-  // The entrance gate where the path begins.
-  const g0 = world.pathPoint(0.5), n0 = world.normalAt(0.5), gt = gate((t, c, sc) => world.textSprite(t, c, sc));
-  gt.position.set(g0.x, 0, g0.z); gt.rotation.y = Math.atan2(n0.x, n0.z); group.add(gt);
   // Landmarks far enough away to be seen from the park and from the ride.
-  const fw = ferrisWheel(); fw.position.set(98, 0, 70); fw.rotation.y = -0.5; landmarks.add(fw); spinners.push(fw.userData.spin);
-  const cr = carousel(); cr.position.set(-24, 0, 36); landmarks.add(cr); spinners.push(cr.userData.spin);
+  const fw = ferrisWheel(); fw.position.set(98, 0, 82); fw.rotation.y = -0.5; landmarks.add(fw); spinners.push(fw.userData.spin);
+  const cr = carousel(); cr.position.set(-26, 0, 48); landmarks.add(cr); spinners.push(cr.userData.spin);
   return { group, landmarks, spinners };
 }
 

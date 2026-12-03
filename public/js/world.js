@@ -4,15 +4,16 @@ import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS, VOICES, VOICE_IDS
 import { buildTrack, buildVoiceTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide, buildPartner } from './avatar.js';
 import { dressPark, pennant, FLAG } from './parkdecor.js';
-import { totalBeats } from './song.js';
+import { totalBeats, beatHits } from './song.js';
 
 const box = new THREE.BoxGeometry(1, 1, 1);
 const lambert = c => new THREE.MeshLambertMaterial({ color: c });
 // The park: a winding queue path (x, z) like a theme-park line. It snakes past every station and
 // ends at the boarding platform beside the coaster's lift hill.
 export const PARK = {
-  path: [[72, 50], [60, 46], [46, 46], [32, 47], [19, 43], [13, 36], [20, 31], [33, 30.5], [46, 30], [60, 27], [64, 21.5], [53, 18], [41, 17.5], [28, 18], [16, 16], [6, 12.5], [-3, 9], [-4.5, 6]],
-  spots: [[60, 46], [32, 47], [13, 36], [33, 30.5], [60, 27], [53, 18], [28, 18], [9, 13.5], [-4.5, 6]],
+  // Kept well back from the coaster (z = 0), so the trees and boats beside the track never reach it.
+  path: [[72, 60], [60, 56], [46, 56], [32, 57], [19, 53], [13, 46], [20, 41], [33, 40.5], [46, 40], [60, 37], [64, 31.5], [53, 28], [41, 27.5], [28, 28], [16, 26], [6, 23], [-6, 20], [-7, 11.5], [-4.5, 6]],
+  spots: [[60, 56], [32, 57], [13, 46], [33, 40.5], [60, 37], [53, 28], [28, 28], [9, 24], [-4.5, 6]],
 };
 // What each environment looks like. The music rules are the same everywhere.
 const ENV_LOOK = {
@@ -87,6 +88,18 @@ export class World {
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     this.starField = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfff6d8, size: 2.2, sizeAttenuation: false, fog: false }));
     this.scene.add(this.starField);
+    // The Milky Way: a dense, pale band of stars across the sky. Its brightness follows Loud & Soft.
+    const mw = [], mc = [];
+    for (let k = 0; k < 5000; k++) {
+      const a = rnd() * Math.PI * 2, off = (rnd() + rnd() + rnd() - 1.5) * 0.16, r = 1050;
+      // A great circle tilted across the sky, thickened by a small random offset.
+      const p = new THREE.Vector3(Math.cos(a), Math.sin(a) * 0.62 + off, Math.sin(a) * 0.78 - off * 0.5).normalize().multiplyScalar(r);
+      if (p.y < 20) continue;
+      mw.push(p.x + 35, p.y, p.z); const c = new THREE.Color().setHSL(0.68 + rnd() * 0.12, 0.6, 0.72 + rnd() * 0.25); mc.push(c.r, c.g, c.b);
+    }
+    const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.Float32BufferAttribute(mw, 3)); mg.setAttribute('color', new THREE.Float32BufferAttribute(mc, 3));
+    this.milkyWay = new THREE.Points(mg, new THREE.PointsMaterial({ size: 2.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.5, fog: false, depthWrite: false }));
+    this.scene.add(this.milkyWay);
     this.env = null; this.applyEnv('meadow');
   }
 
@@ -135,7 +148,7 @@ export class World {
     g.fillStyle = hex(look.floor[0]); g.fillRect(0, 0, 2, 2); g.fillStyle = hex(look.floor[1]); g.fillRect(0, 0, 1, 1); g.fillRect(1, 1, 1, 1);
     this.floorTex.needsUpdate = true;
     this.waves.visible = env === 'water'; this.mountains.visible = env !== 'water'; this.islands.visible = env === 'water';
-    this.starField.visible = env === 'stars';
+    this.starField.visible = env === 'stars'; this.milkyWay.visible = env === 'stars';
     if (this.pathMesh) this.pathMesh.material.color.set(look.path);
     this.scene.fog.color.set(look.fog);
     this.baseHaze = new THREE.Color(look.haze); this.haze.copy(this.baseHaze);
@@ -271,7 +284,7 @@ export class World {
     this.song = song;
     this.applyEnv(ENV_LOOK[song.env] ? song.env : 'meadow');
     disposeGroup(this.coaster); this.scene.remove(this.coaster);
-    this.coaster = buildTrack(song); this.scene.add(this.coaster);
+    this.coaster = buildTrack(song, { tunnels: this.showTunnels !== false, env: ENV_LOOK[song.env] ? song.env : 'meadow' }); this.scene.add(this.coaster);
     this.buildLift(song);
     disposeGroup(this.decor); this.scene.remove(this.decor);
     this.decor = new THREE.Group(); this.scene.add(this.decor);
@@ -279,18 +292,37 @@ export class World {
     const env = this.env;
     // Loud & Soft: each bar's level decides how busy the park is beside it.
     // Soft = no trees (or boats), medium = 1, loud = 5 plus rabbits (or fish) that hop on the beat.
-    // Trees stand on the far side (left in the ride), so nothing grows onto the park's path on the near side.
-    const spots = [[1, -11.5], [3, -13.5], [0.5, -15.5], [2.5, -17.5], [1.5, -19.5]];
+    // Trees stand on both sides of the track, clear of the voice tracks; the park path keeps its distance.
+    const spots = [[2, 7.5], [1, -11], [3, 10.5], [0.5, -14], [2.5, 13.5]];
     for (let bar = 0; bar < song.bars; bar++) {
       const level = song.dyn?.[bar] || 2, count = [0, 0, 1, 5][level];
       for (let k = 0; k < count; k++) {
         const [dx, z] = spots[k];
-        const t = env === 'water' ? this.boat() : env === 'stars' ? this.crystal() : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
+        const t = env === 'water' ? this.boat() : env === 'stars' ? this.star(k + bar) : this.tree(); t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z);
         this.decor.add(t); this.trees.push(t);
       }
       if (level === 3) for (const z of [6, -6.3]) {
-        const cr = env === 'water' ? this.fish() : env === 'stars' ? this.lantern() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
+        const cr = env === 'water' ? this.fish() : env === 'stars' ? this.meteor() : this.rabbit(); cr.position.set((bar * BEATS_PER_BAR + (z > 0 ? 1 : 3)) * BEAT_LEN, 0, z);
         this.decor.add(cr); this.critters.push(cr);
+      }
+    }
+    // Starry night, Beat station: every clap or drum hit is a star above the track, and the stars of each bar
+    // are joined into a constellation. A star flares when its hit sounds and the line leading to it lights up.
+    this.constellation = [];
+    if (env === 'stars') {
+      const Y = { clap: 5, kick: 4.2, snare: 5.4, hat: 6.6 }, len = totalBeats(song);
+      let prev = null;
+      for (const h of beatHits(song)) {
+        const p = new THREE.Vector3(h.beat * BEAT_LEN, heightAt(song, Math.min(len - 0.001, h.beat)) + Y[h.kind], -3);
+        const mat = new THREE.MeshLambertMaterial({ color: 0xfff3c4, emissive: 0x000000 });
+        const s = new THREE.Mesh(box, mat); s.scale.setScalar(h.kind === 'hat' ? 0.3 : 0.5); s.rotation.z = Math.PI / 4; s.position.copy(p); this.decor.add(s);
+        const item = { beat: h.beat, mat, soft: h.kind === 'hat', line: null };
+        if (prev && Math.floor(prev.beat / BEATS_PER_BAR) === Math.floor(h.beat / BEATS_PER_BAR) && prev.p.distanceTo(p) > 0.01) {
+          const d = p.clone().sub(prev.p), lineMat = new THREE.MeshBasicMaterial({ color: 0x8c86c9, fog: false });
+          const line = new THREE.Mesh(box, lineMat); line.scale.set(d.length(), 0.05, 0.05); line.position.copy(prev.p).add(d.clone().multiplyScalar(0.5));
+          line.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), d.normalize()); this.decor.add(line); item.line = lineMat;
+        }
+        this.constellation.push(item); prev = { beat: h.beat, p };
       }
     }
     // Voices: a track per voice, with a partner riding it.
@@ -303,17 +335,26 @@ export class World {
     }
   }
 
-  crystal() {
+  // Starry night, Fast & Slow: a big star that twinkles once on every beat (a glint of light, not a lamp switching on).
+  star(i = 0) {
     const g = new THREE.Group(), pivot = new THREE.Group(); g.add(pivot);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xb9a8ff, emissive: 0x5b46c8, emissiveIntensity: 0.6 });
-    const base = new THREE.Mesh(box, mat); base.scale.set(1.2, 2.8, 1.2); base.position.y = 1.4; base.castShadow = true;
-    const tip = new THREE.Mesh(box, mat); tip.scale.set(0.7, 1.6, 0.7); tip.position.y = 3.6; tip.rotation.y = Math.PI / 4;
-    pivot.add(base, tip); g.userData.pivot = pivot; return g;
+    pivot.position.y = 6 + (i % 3) * 1.6;
+    const mat = new THREE.MeshLambertMaterial({ color: 0xfff3c4, emissive: 0xffe08a, emissiveIntensity: 0.5 });
+    const core = new THREE.Mesh(box, mat); core.scale.setScalar(0.8); pivot.add(core);
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const arm = new THREE.Mesh(box, mat); arm.scale.set(x ? 0.9 : 0.4, y ? 0.9 : 0.4, 0.4); arm.position.set(x * 0.6, y * 0.6, 0); pivot.add(arm); }
+    // The glint: two thin crossed rays that flare on the beat.
+    const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, fog: false });
+    const glint = new THREE.Group(); for (const r of [Math.PI / 4, -Math.PI / 4]) { const ray = new THREE.Mesh(box, glintMat); ray.scale.set(3.2, 0.08, 0.08); ray.rotation.z = r; glint.add(ray); }
+    pivot.add(glint);
+    g.userData = { pivot, mat, glint, kind: 'star' }; return g;
   }
-  lantern() {
+  // Starry night, loud bars: shooting stars streak down across the sky on every beat.
+  meteor() {
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
-    const b = new THREE.Mesh(box, new THREE.MeshLambertMaterial({ color: 0xfff1b8, emissive: 0xffc21a, emissiveIntensity: 0.9 })); b.scale.setScalar(0.5); b.position.y = 1.2;
-    body.add(b); g.userData.body = body; return g;
+    const head = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false })); head.scale.setScalar(0.45); body.add(head);
+    [0.32, 0.22, 0.12].forEach((w, k) => { const t = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: 0xbfd4ff, transparent: true, opacity: 0.75 - k * 0.22, fog: false })); t.scale.set(1.4, w, w); t.position.x = -0.9 - k * 1.4; body.add(t); });
+    body.rotation.z = -0.5;
+    g.userData = { body, kind: 'meteor' }; return g;
   }
 
   boat() {
@@ -423,13 +464,30 @@ export class World {
 
     // Fast & Slow: trees (and boats) sway once per beat, so a faster tempo means a faster sway.
     const amp = this.reducedMotion ? 0.03 : 0.09;
-    for (const tr of this.trees) tr.userData.pivot.rotation.z = amp * Math.sin(Math.PI * beat);
+    // Starry night: the stars twinkle on every beat instead (a quick glint that fades; at most 160 BPM, under 3 a second).
+    const ph = beat - Math.floor(beat), glow = this.reducedMotion ? 0.3 : Math.exp(-5 * ph);
+    for (const tr of this.trees) {
+      const u = tr.userData;
+      if (u.kind === 'star') { u.mat.emissiveIntensity = 0.35 + 0.9 * glow; u.glint.scale.setScalar(0.25 + 0.9 * glow); u.glint.rotation.z = this.reducedMotion ? 0 : ph * 0.4; }
+      else u.pivot.rotation.z = amp * Math.sin(Math.PI * beat);
+    }
     // Loud & Soft: in loud bars, rabbits hop (fish jump) on every beat.
-    for (const cr of this.critters) cr.userData.body.position.y = this.reducedMotion ? 0 : Math.abs(Math.sin(Math.PI * beat)) * 0.6;
+    for (const cr of this.critters) {
+      const u = cr.userData;
+      if (u.kind === 'meteor') { const f = this.reducedMotion ? 0.3 : ph; u.body.position.set(f * 7, 15 - f * 4, 0); u.body.visible = f < 0.75; }
+      else u.body.position.y = this.reducedMotion ? 0 : Math.abs(Math.sin(Math.PI * beat)) * 0.6;
+    }
+    for (const c of this.constellation || []) {
+      const on = beat >= c.beat && beat < c.beat + 0.3;
+      c.mat.emissive.setHex(on ? (c.soft ? 0x7fa8d8 : 0xfff0a0) : 0x2a2550);
+      if (c.line) c.line.color.setHex(beat >= c.beat && beat < c.beat + 0.5 ? 0xfff0a0 : 0x8c86c9);
+    }
+    // The Milky Way brightens in loud bars and fades in soft ones.
+    if (this.env === 'stars') { const lv = this.song.dyn?.[Math.floor(b / BEATS_PER_BAR)] || 2, target = [0.3, 0.3, 0.55, 1][lv]; this.milkyWay.material.opacity += (target - this.milkyWay.material.opacity) * Math.min(1, dt * 3); }
     // Beat station lamps: each one lights when its clap sounds.
     for (const l of this.coaster.userData.lamps || []) {
-      const on = beat >= l.beat && beat < l.beat + 0.35;
-      l.mat.emissive.setHex(on ? 0xffc21a : 0x000000);
+      const on = beat >= l.beat && beat < l.beat + (l.soft ? 0.3 : 0.35);
+      l.mat.emissive.setHex(on ? l.on : 0x000000); l.mat.emissiveIntensity = l.soft ? 0.45 : 1;
     }
 
     // Voice partners ride their own tracks in time with the music.

@@ -1,6 +1,6 @@
 // Music engine: sampled instruments + a beat clock. The audio clock is the single source of time.
 import { INSTRUMENTS, DYNAMICS, CHORDS, BEATS_PER_BAR } from './config.js';
-import { totalBeats, voiceNotes } from './song.js';
+import { totalBeats, voiceNotes, beatHits } from './song.js';
 
 export class Engine {
   constructor() {
@@ -44,6 +44,20 @@ export class Engine {
       [this.kick, this.snare] = await Promise.all([get('kick'), get('snare')]);
     }
   }
+  // One beat-layer hit: clap, kick, snare, or a closed hi-hat (a short burst of filtered noise; the sample library has no hi-hat).
+  playHit(kind, when = 0, gain = 0.6) {
+    if (kind === 'clap') return this.playClap(when, gain);
+    if (kind === 'kick') return this.playBuffer(this.kick, when, gain * 1.1);
+    if (kind === 'snare') return this.playBuffer(this.snare, when, gain * 0.95);
+    if (kind === 'hat' && this.ctx) {
+      if (!this.noise) { const n = this.ctx.sampleRate * 0.2, b = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; this.noise = b; }
+      const t = Math.max(when, this.ctx.currentTime), src = this.ctx.createBufferSource(); src.buffer = this.noise;
+      const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7000;
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'peaking'; bp.frequency.value = 10000; bp.gain.value = 6;
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(gain * 0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      src.connect(hp); hp.connect(bp); bp.connect(g); g.connect(this.master); src.start(t); src.stop(t + 0.08);
+    }
+  }
   playBeat(beat, when, gain, sound = 'clap') {
     if (sound === 'drums' && this.kick) return this.playBuffer(beat % 2 === 0 ? this.kick : this.snare, when, gain * 1.1);
     this.playClap(when, gain);
@@ -61,7 +75,7 @@ export class Engine {
     if (song.chords?.some(Boolean)) jobs.push(this.loadInstrument('piano'));
     if (song.voices?.bass) jobs.push(this.loadInstrument('bass'));
     if (song.voices?.chords) jobs.push(this.loadInstrument('harp'));
-    if (song.claps?.length) jobs.push(song.beatSound === 'drums' ? this.loadDrums() : this.loadClap());
+    if (song.claps?.length || (song.beatSound === 'drums' && song.drumMode === 'custom')) jobs.push(song.beatSound === 'drums' ? this.loadDrums() : this.loadClap());
     await Promise.all(jobs);
   }
 
@@ -139,10 +153,10 @@ export class Engine {
         const s = lap + n.start;
         if (s >= from && s < to) this.playNote(n.midi, n.dur * spb * 0.97, at(s), song.instrument, 0.95 * level(n.start));
       }
-      // Beat layer: claps, a little stronger on the first beat of each bar.
-      for (const k of song.claps || []) {
-        const s = lap + k;
-        if (s >= from && s < to) this.playBeat(k, at(s), (k % BEATS_PER_BAR === 0 ? 0.75 : 0.5) * Math.max(0.6, level(k)), song.beatSound);
+      // Beat layer: claps or drums, a little stronger on the first beat of each bar.
+      for (const h of beatHits(song)) {
+        const s = lap + h.beat;
+        if (s >= from && s < to) this.playHit(h.kind, at(s), h.gain * Math.max(0.6, level(Math.floor(h.beat))));
       }
       // Voices: bass on double bass, accompaniment on harp (both from the chords),
       // harmony on the melody's own instrument, following the melody.

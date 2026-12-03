@@ -63,8 +63,8 @@ export const CHORD_IDS = Object.keys(CHORDS);
 export const INSTRUMENTS = {
   piano: { label: 'Piano', samples: [53, 57, 61, 65, 69, 73, 77, 81, 85, 89], dir: 'piano', release: 0.25, track: 'Wooden blocks', melody: true },
   xylophone: { label: 'Xylophone', samples: [55, 60, 67, 72, 79, 84], dir: 'xylophone', release: 0.12, track: 'Separate wooden keys', melody: true },
-  harp: { label: 'Harp', samples: [45, 48, 52, 55, 59, 62, 65, 69, 72, 76, 79, 83, 86, 89, 93, 95, 98], dir: 'harp', release: 0.6, track: 'A rail hung from golden strings', melody: true, unlock: 'second-song' },
-  flute: { label: 'Flute', samples: [60, 64, 69, 72, 76, 81, 84, 88, 93, 96], dir: 'flute', release: 0.15, track: 'A glass tube', melody: true, unlock: 'full-scale' },
+  harp: { label: 'Harp', samples: [45, 48, 52, 55, 59, 62, 65, 69, 72, 76, 79, 83, 86, 89, 93, 95, 98], dir: 'harp', release: 0.6, track: 'A gold rail between two rows of strings', melody: true, unlock: 'second-song' },
+  flute: { label: 'Flute', samples: [60, 64, 69, 72, 76, 81, 84, 88, 93, 96], dir: 'flute', release: 0.15, track: 'Silver hoops, like air through a pipe', melody: true, unlock: 'full-scale' },
   bass: { label: 'Double bass', samples: [28, 30, 31, 34, 36, 38, 40, 42, 44, 45, 49, 52, 56, 59], dir: 'bass', release: 0.2 },
 };
 export const MELODY_INSTRUMENTS = Object.keys(INSTRUMENTS).filter(k => INSTRUMENTS[k].melody);

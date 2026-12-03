@@ -1,7 +1,7 @@
 // Builds the coaster from music data. Forward (x) = beats, height (y) = pitch.
 import * as THREE from '../vendor/three.module.js';
 import { BEAT_LEN, SEMITONE_H, BASE_PITCH, TRACK_BASE, BEATS_PER_BAR, PALETTE, pitchStyle, CHORDS, VOICES } from './config.js';
-import { totalBeats, silentSpans, voiceNotes } from './song.js';
+import { totalBeats, silentSpans, voiceNotes, beatHits } from './song.js';
 
 export const pitchY = midi => TRACK_BASE + (midi - BASE_PITCH) * SEMITONE_H;
 const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
@@ -61,10 +61,16 @@ function symbolTexture(midi) {
   symbolCache.set(st.symbol, t); return t;
 }
 
+const LAMP = {
+  clap: { y: 0.85, size: 0.62, off: 0xbdb48f, on: 0xffc21a },
+  kick: { y: 0.7, size: 0.72, off: 0xb0706a, on: 0xff3b30 },
+  snare: { y: 1.4, size: 0.52, off: 0xbfae6a, on: 0xffd23a },
+  hat: { y: 2.0, size: 0.36, off: 0x8fa6c4, on: 0x5fd0ff, soft: true },
+};
 const TRACK_LOOK = {
   piano: { plank: [0xc8925a, 0xb57f4b], rail: 0x1b1540, thick: 0.36, width: 1.8 },
   xylophone: { plank: [0xa0522d, 0xb8693c], rail: 0x1b1540, thick: 0.22, width: 2.2, keys: true },
-  harp: { plank: [0xe8c15a], rail: 0xc99a2e, thick: 0.1, width: 1.5, strings: true },
+  harp: { plank: [0xe8c15a], rail: 0xc99a2e, thick: 0.1, width: 1.9, strings: true },
   flute: { plank: [0xdfe9f7, 0xcfdcf0], rail: 0x8a93a8, thick: 0.14, width: 1.7, hoops: true },
 };
 
@@ -97,7 +103,7 @@ export function buildVoiceTrack(song, voice) {
   return g;
 }
 
-export function buildTrack(song) {
+export function buildTrack(song, opts = {}) {
   const group = new THREE.Group(); group.name = 'track';
   const len = totalBeats(song);
   const steps = Math.round(len / STEP);
@@ -110,8 +116,8 @@ export function buildTrack(song) {
   const rails = instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps * 2);
   // Flute: the car rides through a row of thin silver hoops, one every beat, like air moving through a pipe.
   const hoops = look.hoops ? instanced(new THREE.MeshLambertMaterial({ color: 0xc9d3e6 }), (Math.ceil(len * 2) + 1) * 3) : null;
-  const cable = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps) : null;
-  const strings = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: 0xf2d27a }), Math.ceil(len * 2) + 1) : null;
+  const cable = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: look.rail }), steps * 2) : null;
+  const strings = look.strings ? instanced(new THREE.MeshLambertMaterial({ color: 0xf2d27a }), (Math.ceil(len * 2) + 1) * 2) : null;
   const strip = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), steps);
   const color = new THREE.Color();
 
@@ -125,7 +131,7 @@ export function buildTrack(song) {
     const gap = look.keys && i % 4 === 3; // xylophone: a gap after every key (half a beat)
     m4.compose(mid.clone().add(new THREE.Vector3(0, -0.12 - (look.thick - 0.22) / 2, 0)), q, s.set(gap ? 0.0001 : segLen + 0.02, look.thick, look.width)); planks.setMatrixAt(i, m4);
     planks.setColorAt(i, color.set(look.plank[Math.floor(b0 / (look.keys ? 0.5 : 1)) % look.plank.length]));
-    if (cable) { m4.compose(mid.clone().add(new THREE.Vector3(0, 3.2, 0)), q, s.set(segLen + 0.02, 0.12, 0.12)); cable.setMatrixAt(i, m4); }
+    if (cable) for (const r of [0, 1]) { m4.compose(mid.clone().add(new THREE.Vector3(0, 3.0, r ? 1.05 : -1.05)), q, s.set(segLen + 0.02, 0.12, 0.12)); cable.setMatrixAt(i * 2 + r, m4); }
     // two rails
     for (let r = 0; r < 2; r++) {
       p.copy(mid).add(new THREE.Vector3(0, 0.05, r ? 0.62 : -0.62));
@@ -147,10 +153,11 @@ export function buildTrack(song) {
     group.add(hoops);
   }
   if (cable) {
-    // Harp: the rail hangs from a golden cable on thin strings, one every half beat.
+    // Harp: the track hangs between two golden frames, with a row of strings on each side, one every half beat.
+    // The car rides between the two rows, so nothing crosses its path.
     for (let k = 0; k <= len * 2; k++) {
-      const a = pointAt(song, Math.min(len, k / 2));
-      for (const z of [0]) { m4.compose(a.clone().add(new THREE.Vector3(0, 1.65, z)), q.identity(), s.set(0.06, 3.1, 0.06)); strings.setMatrixAt(k, m4); }
+      const a = pointAt(song, Math.min(len - 0.001, k / 2));
+      [-1.05, 1.05].forEach((z, r) => { m4.compose(a.clone().add(new THREE.Vector3(0, 1.5, z)), q.identity(), s.set(0.06, 3.0, 0.06)); strings.setMatrixAt(k * 2 + r, m4); });
     }
     group.add(cable, strings);
   }
@@ -158,13 +165,12 @@ export function buildTrack(song) {
   // Sleepers on every beat (the meter), heavier on the first beat of each bar.
   // Beat station (its one feature): a clap puts a lamp beside the track that lights on the clap.
   // Chords station: in a bar with a chord, the first sleeper of the bar is striped with the colours of the chord's notes.
-  const claps = new Set(song.claps || []);
   const sleepers = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), len + 1);
   const stripes = instanced(new THREE.MeshLambertMaterial({ color: 0xffffff }), (len + 1) * 3);
   let nStripe = 0; const lamps = [];
   for (let b = 0; b <= len; b++) {
     const a = pointAt(song, b); q.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tangentAt(song, b));
-    const bar = b % BEATS_PER_BAR === 0, clap = claps.has(b);
+    const bar = b % BEATS_PER_BAR === 0;
     m4.compose(a.clone().add(new THREE.Vector3(0, -0.2, 0)), q, s.set(bar ? 0.36 : 0.22, bar ? 0.3 : 0.2, bar ? 2.3 : 2.0)); sleepers.setMatrixAt(b, m4);
     sleepers.setColorAt(b, color.set(PALETTE.sleeper));
     const chord = CHORDS[(song.chords || [])[Math.floor(b / BEATS_PER_BAR)]];
@@ -175,13 +181,24 @@ export function buildTrack(song) {
         stripes.setMatrixAt(nStripe, m4); stripes.setColorAt(nStripe++, color.set(pitchStyle(midi).color));
       });
     }
-    if (clap) {
-      const lamp = new THREE.Group(); lamp.position.set(a.x, 0, -2.6);
-      const post = new THREE.Mesh(box, new THREE.MeshLambertMaterial({ color: PALETTE.rail })); post.scale.set(0.16, a.y + 0.6, 0.16); post.position.y = (a.y + 0.6) / 2;
-      const bulbMat = new THREE.MeshLambertMaterial({ color: 0xbdb48f, emissive: 0x000000 });
-      const bulb = new THREE.Mesh(box, bulbMat); bulb.scale.setScalar(0.62); bulb.position.y = a.y + 0.85;
-      lamp.add(post, bulb); group.add(lamp); lamps.push({ beat: b, mat: bulbMat, bulb });
+  }
+  // Beat station (its one feature): every clap or drum hit puts a lamp beside the track that lights as you hear it.
+  // Drums stack on one post: kick (red, low), snare (yellow), hi-hat (blue, small, top; it only glows softly,
+  // because it can play twice a beat and lamps must not flash more than three times a second).
+  // In the starry world the same hits become a constellation instead (built by the world).
+  const byBeat = new Map();
+  if (opts.env !== 'stars') for (const h of beatHits(song)) { if (!byBeat.has(h.beat)) byBeat.set(h.beat, []); byBeat.get(h.beat).push(h); }
+  for (const [beat, hs] of byBeat) {
+    const a = pointAt(song, Math.min(len - 0.001, beat)), lamp = new THREE.Group(); lamp.position.set(a.x, 0, -2.6);
+    const top = Math.max(...hs.map(h => LAMP[h.kind].y));
+    const post = new THREE.Mesh(box, new THREE.MeshLambertMaterial({ color: PALETTE.rail })); post.scale.set(0.16, a.y + top - 0.2, 0.16); post.position.y = (a.y + top - 0.2) / 2;
+    lamp.add(post);
+    for (const h of hs) {
+      const L = LAMP[h.kind], bulbMat = new THREE.MeshLambertMaterial({ color: L.off, emissive: 0x000000 });
+      const bulb = new THREE.Mesh(box, bulbMat); bulb.scale.setScalar(L.size); bulb.position.y = a.y + L.y; lamp.add(bulb);
+      lamps.push({ beat, mat: bulbMat, on: L.on, soft: !!L.soft });
     }
+    group.add(lamp);
   }
   sleepers.instanceColor.needsUpdate = true;
   stripes.count = nStripe; if (nStripe) stripes.instanceColor.needsUpdate = true;
@@ -194,7 +211,7 @@ export function buildTrack(song) {
   const tunnelMat = new THREE.MeshLambertMaterial({ color: 0x5a4f96 }), tunnelTop = new THREE.MeshLambertMaterial({ color: 0x6fd8c2 });
   const glowMat = new THREE.MeshLambertMaterial({ color: 0xffe9a8, emissive: 0xffc21a, emissiveIntensity: 1 });
   const rimMat = new THREE.MeshLambertMaterial({ color: 0x1b1540 }); const tunnels = [];
-  silentSpans(song).forEach(({ start, end }) => {
+  (opts.tunnels === false ? [] : silentSpans(song)).forEach(({ start, end }) => {
     const x0 = start * BEAT_LEN, w = (end - start) * BEAT_LEN, beats = Math.round((end - start) * 2) / 2;
     let y = 0; for (let k = start - 3; k <= end; k += 0.5) y = Math.max(y, heightAt(song, Math.min(len - 0.01, Math.max(0, k))));
     const top = y + 6, half = 2.6; tunnels.push({ x0, x1: x0 + w, top, half, floor: y });

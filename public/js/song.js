@@ -2,7 +2,7 @@
 import { SCALE_FULL, TEMPO, BEATS_PER_BAR, CHORDS, INSTRUMENTS, ENVIRONMENTS, VOICES } from './config.js';
 
 export function emptySong() {
-  return { v: 3, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill(''), voices: { bass: '', chords: '', harmony: '' }, beatSound: 'clap', remixOf: '' };
+  return { v: 3, title: '', bars: 8, bpm: TEMPO.default, instrument: 'piano', env: 'meadow', melody: [], dyn: Array(8).fill(2), claps: [], chords: Array(8).fill(''), voices: { bass: '', chords: '', harmony: '' }, beatSound: 'clap', drumMode: 'auto', drums: defaultDrums(), remixOf: '' };
 }
 
 // Original demo melody "Meadow Steps". Notes are {start, dur, midi} in beats.
@@ -103,6 +103,25 @@ export function setBars(song, bars) {
   song.melody = song.melody.filter(n => n.start < max).map(n => ({ ...n, dur: Math.min(n.dur, max - n.start) }));
 }
 
+// Drum kit, "make my own": a one-bar pattern of 8 steps (half beats) for each drum, played in every bar.
+export const DRUM_STEPS = 8;
+export const defaultDrums = () => ({ kick: [0, 4], snare: [2, 6], hat: [0, 1, 2, 3, 4, 5, 6, 7] });
+const cleanSteps = a => [...new Set((Array.isArray(a) ? a : []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < DRUM_STEPS))].sort((x, y) => x - y);
+
+// Every beat-layer hit in the song, for the sound and the visuals alike.
+// Clap: one clap per clap beat. Drum kit following the claps: a kick on beats 1 and 3, a snare on 2 and 4.
+// Drum kit, my own: the player's one-bar pattern in every bar.
+export function beatHits(song) {
+  const claps = song.claps || [];
+  if (song.beatSound !== 'drums') return claps.map(b => ({ beat: b, kind: 'clap', gain: b % BEATS_PER_BAR === 0 ? 0.75 : 0.5 }));
+  if (song.drumMode !== 'custom') return claps.map(b => ({ beat: b, kind: b % 2 === 0 ? 'kick' : 'snare', gain: b % BEATS_PER_BAR === 0 ? 0.8 : 0.6 }));
+  const out = [], d = song.drums || defaultDrums();
+  for (let bar = 0; bar < song.bars; bar++) for (const kind of ['kick', 'snare', 'hat']) for (const st of d[kind] || []) {
+    out.push({ beat: bar * BEATS_PER_BAR + st / 2, kind, gain: kind === 'hat' ? (st % 2 ? 0.45 : 0.6) : st === 0 ? 0.8 : 0.65 });
+  }
+  return out.sort((a, b) => a.beat - b.beat);
+}
+
 export function clampSong(raw) {
   const s = { ...emptySong(), ...(raw || {}) };
   s.bars = s.bars === 16 ? 16 : 8;
@@ -112,6 +131,8 @@ export function clampSong(raw) {
   const v = s.voices || {};
   s.voices = migrateVoices(v);
   s.beatSound = s.beatSound === 'drums' ? 'drums' : 'clap';
+  s.drumMode = s.drumMode === 'custom' ? 'custom' : 'auto';
+  const dr = s.drums || defaultDrums(); s.drums = { kick: cleanSteps(dr.kick), snare: cleanSteps(dr.snare), hat: cleanSteps(dr.hat) };
   s.remixOf = String(s.remixOf || '').slice(0, 30);
   s.title = String(s.title || '').slice(0, 40);
   const max = s.bars * BEATS_PER_BAR;
@@ -183,6 +204,7 @@ export function encodeSong(song, author) {
     m: song.melody.map(n => [n.start * 2, n.dur * 2, n.midi]), a: author || null,
     d: song.dyn.join(''), k: song.claps, c: song.chords.join('.'),
     vb: song.voices?.bass || '', vc: song.voices?.chords || '', vm: song.voices?.harmony || '', bs: song.beatSound === 'drums' ? 'd' : '', r: song.remixOf || '',
+    dm: song.drumMode === 'custom' ? [song.drums.kick, song.drums.snare, song.drums.hat].map(a => a.join('')).join('.') : '',
   };
   return toBase64Url(JSON.stringify(data));
 }
@@ -190,7 +212,8 @@ export function decodeSong(text) {
   const d = JSON.parse(fromBase64Url(text));
   const song = clampSong({ title: d.t, bars: d.b, bpm: d.p, instrument: d.i, env: d.e, melody: (d.m || []).map(([s, l, m]) => ({ start: s / 2, dur: l / 2, midi: m })),
     dyn: d.d ? String(d.d).split('').map(Number) : undefined, claps: d.k || [], chords: d.c ? String(d.c).split('.') : undefined,
-    voices: 'vh' in d ? { bass: d.vb || '', harmony: d.vh || '' } : { bass: d.vb || '', chords: d.vc || '', harmony: d.vm || '' }, beatSound: d.bs === 'd' ? 'drums' : 'clap', remixOf: d.r || '' });
+    voices: 'vh' in d ? { bass: d.vb || '', harmony: d.vh || '' } : { bass: d.vb || '', chords: d.vc || '', harmony: d.vm || '' }, beatSound: d.bs === 'd' ? 'drums' : 'clap', remixOf: d.r || '',
+    drumMode: d.dm ? 'custom' : 'auto', drums: d.dm ? (([k, s, h]) => ({ kick: [...(k || '')].map(Number), snare: [...(s || '')].map(Number), hat: [...(h || '')].map(Number) }))(String(d.dm).split('.')) : undefined });
   return { song, author: d.a || null };
 }
 

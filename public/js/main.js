@@ -77,7 +77,8 @@ function describeSong(song) {
   const longs = song.melody.filter(n => n.dur >= 2).length;
   return `Your coaster has ${song.melody.length} notes. It climbs as high as ${noteName(hi)} and dips to ${noteName(lo)}, with ${longs} long flat stretches. At ${song.bpm} beats per minute the ride lasts ${Math.round(S.durationSeconds(song))} seconds.`;
 }
-function refreshWorldSong(song = P.song) { world.setSong(song); $('scene-desc').textContent = describeSong(song); }
+// Tunnels belong to Loud & Soft: they stay hidden until you have been to that station (shared rides always show them).
+function refreshWorldSong(song = P.song, share = false) { world.showTunnels = share || !!P.seenDynamics || station === 'dynamics'; world.setSong(song); $('scene-desc').textContent = describeSong(song); }
 
 function dialog(title, html, actions) {
   const d = $('dlg'); $('dlg-title').textContent = title; $('dlg-body').innerHTML = html;
@@ -137,7 +138,7 @@ function radios(name, legend, list, current, fmtLabel) {
 }
 const sw = o => `<span class="swatch" style="background:${o.color}"></span>${esc(o.label)}`;
 const envLocked = e => !e.available || (e.unlock && !has(e.unlock));
-const envNote = (id, e) => envLocked(e) ? 'Locked. Save three coasters to My coasters to open it (Night Owl badge).' : id === 'meadow' ? 'Trees sway with the beat beside the track.' : id === 'water' ? 'Boats rock with the beat beside the track.' : 'Glowing crystals and lanterns under the stars.';
+const envNote = (id, e) => envLocked(e) ? 'Locked. Save three coasters to My coasters to open it (Night Owl badge).' : id === 'meadow' ? 'Trees sway with the beat beside the track.' : id === 'water' ? 'Boats rock with the beat beside the track.' : 'Stars twinkle with the beat, and the Milky Way and shooting stars come out when it gets loud.';
 function renderSetup() {
   const body = $('setup-body');
   $('setup-step').textContent = `Step ${setupStep} of 3`;
@@ -448,6 +449,7 @@ function fitCol() {
   return Math.max(28, Math.floor(avail / (Math.min(P.song.bars, 8) * 4)));
 }
 function openStation(id) {
+  if (id === 'dynamics' && !P.seenDynamics) { P.seenDynamics = true; save(); }
   station = id; selectedNote = null; world.carAt = null; world.seated = false; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song);
   if (id === 'tempo') triedTempos = new Set([P.song.bpm]);
   if (id === 'timbre') triedInstruments = new Set([P.song.instrument]);
@@ -558,22 +560,43 @@ function renderStation() {
     }));
   }
   if (id === 'beat') {
-    const on = new Set(song.claps);
-    body.innerHTML = `<p class="small">Each square is one beat. Turn a clap on and a lamp appears beside the track that lights when you hear it. Beat 1 of every bar is the strong beat.</p>
+    const on = new Set(song.claps), custom = song.beatSound === 'drums' && song.drumMode === 'custom';
+    const clapTools = custom ? '' : `<p class="small">Each square is one beat. Turn a clap on and a lamp appears beside the track that lights when you hear it. Beat 1 of every bar is the strong beat.</p>
       <div class="toolbar" role="group" aria-label="Clap patterns">
         <button class="btn ghost small-btn" data-pat="all">Every beat</button><button class="btn ghost small-btn" data-pat="13">Beats 1 and 3</button>
-        <button class="btn ghost small-btn" data-pat="24">Beats 2 and 4</button><button class="btn ghost small-btn" data-pat="none">No claps</button></div>
+        <button class="btn ghost small-btn" data-pat="24">Beats 2 and 4</button><button class="btn ghost small-btn" data-pat="none">No claps</button></div>`;
+    body.innerHTML = `${clapTools}
       <fieldset class="inline-choice"><legend>Sound</legend>
         <label class="mini-choice"><input type="radio" name="beat-sound" value="clap" ${song.beatSound !== 'drums' ? 'checked' : ''}><span>Clap</span></label>
         <label class="mini-choice"><input type="radio" name="beat-sound" value="drums" ${song.beatSound === 'drums' ? 'checked' : ''} ${has('first-ride') ? '' : 'disabled'}><span>Drum kit${has('first-ride') ? '' : ' (locked: ride your coaster once)'}</span></label></fieldset>
-      <div class="bar-strip" id="clap-bars">${Array.from({ length: song.bars }, (_, bar) => `<div class="bar-card" role="group" aria-label="Bar ${bar + 1}"><span class="bar-name" aria-hidden="true">Bar ${bar + 1}</span>
-        <div class="beats">${[0, 1, 2, 3].map(k => { const b = bar * 4 + k; return `<button class="beat-btn ${k === 0 ? 'strong' : ''}" data-beat="${b}" aria-pressed="${on.has(b)}" aria-label="Bar ${bar + 1}, beat ${k + 1}${k === 0 ? ', strong beat' : ''}">${k + 1}</button>`; }).join('')}</div></div>`).join('')}</div>`;
+      ${song.beatSound === 'drums' ? `<fieldset class="inline-choice"><legend>Drum pattern</legend>
+        <label class="mini-choice"><input type="radio" name="drum-mode" value="auto" ${custom ? '' : 'checked'}><span>Follow my claps</span></label>
+        <label class="mini-choice"><input type="radio" name="drum-mode" value="custom" ${custom ? 'checked' : ''}><span>Make my own</span></label></fieldset>` : ''}
+      ${custom ? drumGrid(song) : `<div class="bar-strip" id="clap-bars">${Array.from({ length: song.bars }, (_, bar) => `<div class="bar-card" role="group" aria-label="Bar ${bar + 1}"><span class="bar-name" aria-hidden="true">Bar ${bar + 1}</span>
+        <div class="beats">${[0, 1, 2, 3].map(k => { const b = bar * 4 + k; return `<button class="beat-btn ${k === 0 ? 'strong' : ''}" data-beat="${b}" aria-pressed="${on.has(b)}" aria-label="Bar ${bar + 1}, beat ${k + 1}${k === 0 ? ', strong beat' : ''}">${k + 1}</button>`; }).join('')}</div></div>`).join('')}</div>`}`;
     body.querySelectorAll('[data-beat]').forEach(btn => btn.addEventListener('click', () => {
       const b = +btn.dataset.beat, was = on.has(b);
       focusSel = `[data-beat="${b}"]`;
       change(() => { song.claps = was ? song.claps.filter(x => x !== b) : [...song.claps, b].sort((x, y) => x - y); }, `Clap ${was ? 'off' : 'on'}: bar ${Math.floor(b / 4) + 1}, beat ${b % 4 + 1}.`);
       if (!was) engine.loadClap().then(() => engine.playClap(0, b % 4 ? 0.5 : 0.75));
       dock.emit('clap', { beat: b, on: !was });
+    }));
+    body.querySelectorAll('input[name=drum-mode]').forEach(r => r.addEventListener('change', () => {
+      focusSel = `input[name=drum-mode][value=${r.value}]`;
+      change(() => { song.drumMode = r.value; }, r.value === 'custom' ? 'Make my own: place the kick, snare and hi-hat in one bar. It plays in every bar.' : 'The drums follow your claps: kick on beats 1 and 3, snare on 2 and 4.');
+      engine.loadDrums(); dock.emit('drum', { mode: r.value });
+    }));
+    body.querySelectorAll('[data-drum]').forEach(btn => btn.addEventListener('click', () => {
+      const kind = btn.dataset.drum, st = +btn.dataset.step, was = song.drums[kind].includes(st);
+      focusSel = `[data-drum="${kind}"][data-step="${st}"]`;
+      change(() => { song.drums = { ...song.drums, [kind]: was ? song.drums[kind].filter(x => x !== st) : [...song.drums[kind], st].sort((x, y) => x - y) }; }, `${DRUMS[kind]} ${was ? 'off' : 'on'} at ${stepName(st)}. A ${was ? '' : 'new '}lamp ${was ? 'is gone' : 'appears'} beside the track in every bar.`);
+      if (!was) engine.loadDrums().then(() => engine.playHit(kind, 0, 0.7));
+      dock.emit('drum', { kind, step: st, on: !was });
+    }));
+    body.querySelectorAll('[data-drumpat]').forEach(btn => btn.addEventListener('click', () => {
+      const pat = DRUM_PRESETS[btn.dataset.drumpat];
+      change(() => { song.drums = S.cloneSong(pat.drums); }, `${pat.label}: ${pat.say}`);
+      engine.loadDrums(); dock.emit('drum', { preset: btn.dataset.drumpat });
     }));
     body.querySelectorAll('input[name=beat-sound]').forEach(r => r.addEventListener('change', () => {
       focusSel = `input[name=beat-sound][value=${r.value}]`;
@@ -668,6 +691,24 @@ function renderStation() {
   }
   updateGoals(); updateUndo();
 }
+// ---------- drum kit: make my own ----------
+const DRUMS = { kick: 'Kick drum', snare: 'Snare', hat: 'Hi-hat' };
+const DRUM_HELP = { kick: 'the big low drum', snare: 'the sharp crack', hat: 'the small ticking cymbal' };
+const stepName = st => `beat ${Math.floor(st / 2) + 1}${st % 2 ? ' and' : ''}`;
+const DRUM_PRESETS = {
+  rock: { label: 'Rock', say: 'kick on 1 and 3, snare on 2 and 4, hi-hat on every half beat.', drums: { kick: [0, 4], snare: [2, 6], hat: [0, 1, 2, 3, 4, 5, 6, 7] } },
+  disco: { label: 'Four on the floor', say: 'kick on every beat, snare on 2 and 4, hi-hat between the beats.', drums: { kick: [0, 2, 4, 6], snare: [2, 6], hat: [1, 3, 5, 7] } },
+  half: { label: 'Half time', say: 'kick on 1, snare on 3, hi-hat on every beat. It feels slower.', drums: { kick: [0], snare: [4], hat: [0, 2, 4, 6] } },
+  clear: { label: 'Clear', say: 'no drums.', drums: { kick: [], snare: [], hat: [] } },
+};
+function drumGrid(song) {
+  const head = Array.from({ length: S.DRUM_STEPS }, (_, st) => `<span class="${st % 2 ? '' : 'on-beat'}" aria-hidden="true">${st % 2 ? '&' : st / 2 + 1}</span>`).join('');
+  return `<p class="small">One bar, split into half beats. Turn on where each drum plays; the bar repeats all through your song. Each hit puts a lamp beside the track: red for the kick, yellow for the snare, blue for the hi-hat.</p>
+    <div class="toolbar" role="group" aria-label="Drum patterns">${Object.entries(DRUM_PRESETS).map(([k, p]) => `<button class="btn ghost small-btn" data-drumpat="${k}">${p.label}</button>`).join('')}</div>
+    <div class="drum-grid"><span></span>${head}
+    ${Object.keys(DRUMS).map(kind => `<span class="drum-name drum-${kind}">${DRUMS[kind]}<small>${DRUM_HELP[kind]}</small></span>${Array.from({ length: S.DRUM_STEPS }, (_, st) =>
+      `<button class="drum-btn drum-${kind} ${st % 2 ? '' : 'on-beat'}" data-drum="${kind}" data-step="${st}" aria-pressed="${song.drums[kind].includes(st)}" aria-label="${DRUMS[kind]}, ${stepName(st)}"></button>`).join('')}`).join('')}</div>`;
+}
 function trendWord(song, beat) {
   const i = song.melody.findIndex(n => n.start === beat); if (i <= 0) return 'starts at this height';
   const a = song.melody[i - 1].midi, b = song.melody[i].midi;
@@ -716,8 +757,8 @@ function afterChange(msg) {
   renderStation();
 }
 // Undo keeps every layer a station can change.
-const snap = () => JSON.stringify({ m: P.song.melody, b: P.song.bars, d: P.song.dyn, k: P.song.claps, c: P.song.chords, t: P.song.bpm, v: P.song.voices, i: P.song.instrument, s: P.song.beatSound });
-function restore(state) { const s = JSON.parse(state); engine.retime(); Object.assign(P.song, { melody: s.m, bars: s.b, dyn: s.d, claps: s.k, chords: s.c, bpm: s.t, voices: s.v, instrument: s.i, beatSound: s.s }); selectedNote = null; }
+const snap = () => JSON.stringify({ m: P.song.melody, b: P.song.bars, d: P.song.dyn, k: P.song.claps, c: P.song.chords, t: P.song.bpm, v: P.song.voices, i: P.song.instrument, s: P.song.beatSound, dm: P.song.drumMode, dr: P.song.drums });
+function restore(state) { const s = JSON.parse(state); engine.retime(); Object.assign(P.song, { melody: s.m, bars: s.b, dyn: s.d, claps: s.k, chords: s.c, bpm: s.t, voices: s.v, instrument: s.i, beatSound: s.s, drumMode: s.dm || 'auto', drums: s.dr || S.defaultDrums() }); selectedNote = null; }
 $('st-undo').addEventListener('click', () => { if (!undoStack.length) return; future.push(snap()); restore(undoStack.pop()); afterChange('Undone.'); });
 $('st-redo').addEventListener('click', () => { if (!future.length) return; undoStack.push(snap()); restore(future.pop()); afterChange('Redone.'); });
 $('st-reset').addEventListener('click', () => dialog('Reset this station?', '<p>Your song goes back to how it was when you came into this station.</p>', [
@@ -824,7 +865,7 @@ function newCoaster() {
 function startRide(song, { share, author, cloudId }) {
   rideCtx = { song, share, author, cloudId }; world.clearExit();
   if (share) world.setLook(P.created ? P.look : undefined);
-  refreshWorldSong(song); engine.stop(); engine.setSong(song); engine.loop = false; engine.onEnd = endRide;
+  refreshWorldSong(song, !!share); engine.stop(); engine.setSong(song); engine.loop = false; engine.onEnd = endRide;
   world.mode = P.settings.reducedMotion ? 'side' : 'ride';
   show('ride', share ? 'share' : 'ride'); document.body.classList.add('mode-ride');
   $('ride-sign').hidden = !share; $('ride-play').hidden = !share;

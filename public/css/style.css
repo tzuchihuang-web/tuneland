@@ -318,3 +318,17 @@ h2[tabindex="-1"]:focus { outline: none; box-shadow: none; }
 #btn-sound svg { width: 20px; height: 20px; display: block; margin: auto; }
 #btn-sound .ico-off, #btn-sound[aria-pressed="true"] .ico-on { display: none; }
 #btn-sound[aria-pressed="true"] .ico-off { display: block; }
+/* Drum kit, make my own: three drums by eight half-beat steps */
+.drum-grid { display: grid; grid-template-columns: 150px repeat(8, 44px); gap: 6px; align-items: center; margin-top: 10px; }
+.drum-grid > span { text-align: center; font-weight: 700; font-size: .8rem; color: var(--ink-2); }
+.drum-grid > span.on-beat { color: var(--ink); }
+.drum-grid .drum-name { text-align: left; color: var(--ink); display: grid; }
+.drum-grid .drum-name small { font-weight: 500; color: var(--ink-2); font-size: .72rem; }
+.drum-btn { width: 44px; height: 40px; border-radius: 10px; border: 1.5px solid var(--ink); background: #fff; cursor: pointer; }
+.drum-btn:not(.on-beat) { border-style: dashed; }
+.drum-btn[aria-pressed="true"].drum-kick { background: #E4505D; }
+.drum-btn[aria-pressed="true"].drum-snare { background: #E8B923; }
+.drum-btn[aria-pressed="true"].drum-hat { background: #4BA9E0; }
+.drum-btn[aria-pressed="true"] { border-style: solid; box-shadow: inset 0 0 0 3px #fff; }
+.drum-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 760px) { .drum-grid { grid-template-columns: 96px repeat(8, 1fr); } .drum-btn { width: 100%; } }
