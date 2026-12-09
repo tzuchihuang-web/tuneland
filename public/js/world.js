@@ -47,7 +47,7 @@ export class World {
     this.buildPark();
     this.car = buildCar(); this.scene.add(this.car);
     this.rider = null; this.walker = null;
-    this.guide = buildGuide(); this.scene.add(this.guide); this.trees = []; this.critters = [];
+    this.guide = buildGuide(); this.scene.add(this.guide); this.hubView = { zoom: 1, yaw: 0, pitch: 0, pan: new THREE.Vector3() }; this.trees = []; this.critters = [];
     this.walkS = 0; this.walkTarget = null; this.boarding = null; this.seated = false; this.carAt = 0;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -553,6 +553,8 @@ export class World {
         u.armL.rotation.x = swing; u.armR.rotation.x = -swing;
       }
     }
+    // Walking (or flying) brings the camera back to you if you had slid it away.
+    if (this.walkTarget !== null || this.flight) this.hubView.pan.multiplyScalar(Math.max(0, 1 - dt * 4));
     if (!this.reducedMotion) for (const spin of this.spinners || []) spin(dt, performance.now() / 1000);
     const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.12;
     {
@@ -582,6 +584,26 @@ export class World {
   }
 
   setGuideShape(s) { this.guide.userData.shape = s; }
+  get THREE() { return THREE; }
+  makeAvatar(look) { return buildAvatar(look); }
+  makeGuide(opts) { const g = buildGuide(opts); stepGuide(g, 0, true); return g; }
+  // Rebuild the guide with new clothes, keeping its shape, place and parent scene.
+  setGuide(opts) {
+    const old = this.guide, g = buildGuide(opts);
+    g.userData.shape = old.userData.shape; g.position.copy(old.position); g.rotation.copy(old.rotation);
+    const parent = old.parent; if (parent) { parent.remove(old); parent.add(g); }
+    disposeGroup(old); this.guide = g; stepGuide(g, 0, true);
+  }
+  // Park camera: zoom, turn around you and slide across the park. resetView() goes back to the usual view.
+  zoomBy(f) { this.hubView.zoom = Math.max(0.45, Math.min(7, this.hubView.zoom * f)); }
+  orbitBy(dYaw, dPitch) { this.hubView.yaw += dYaw; this.hubView.pitch = Math.max(-0.2, Math.min(1.0, this.hubView.pitch + dPitch)); }
+  panBy(dx, dy) {
+    const y = this.hubView.yaw, k = 0.04 * this.hubView.zoom * 8;
+    this.hubView.pan.x += (-dx * Math.cos(y) - dy * Math.sin(y)) * k; this.hubView.pan.z += (dx * Math.sin(y) - dy * Math.cos(y)) * k;
+    this.hubView.pan.clampLength(0, 160);
+  }
+  resetView() { this.hubView.zoom = 1; this.hubView.yaw = 0; this.hubView.pitch = 0; this.hubView.pan.set(0, 0, 0); }
+  get viewChanged() { const h = this.hubView; return Math.abs(h.zoom - 1) > 0.01 || Math.abs(h.yaw) > 0.01 || Math.abs(h.pitch) > 0.01 || h.pan.lengthSq() > 0.01; }
 
   // In a station the guide is drawn in its own little scene in the preview's lower-left corner,
   // so a wide preview never stretches it.
@@ -615,7 +637,11 @@ export class World {
       pos.set(cx, 30 + span * 0.12, 74 + span * 0.25); look.set(cx, 2, 10);
     } else if (this.mode === 'hub') {
       const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding || this.flight ? this.walker.position.y * (this.flight ? 0.5 : 1) : 0) : this.pathPoint(this.walkS);
-      pos.set(w.x + 2, 9 + w.y, w.z + 15); look.set(w.x + 2, 2.5 + w.y, w.z - 6);
+      // Default: behind and above you. Zoom, turn and slide come from hubView (mouse, touch, keys or the view buttons).
+      const h = this.hubView, base = Math.hypot(6.5, 21), el = Math.max(0.08, Math.min(1.35, Math.atan2(6.5, 21) + h.pitch));
+      const d = base * h.zoom;
+      look.set(w.x + 2 + h.pan.x, 2.5 + w.y, w.z - 6 + h.pan.z);
+      pos.set(look.x + Math.sin(h.yaw) * Math.cos(el) * d, look.y + Math.sin(el) * d, look.z + Math.cos(h.yaw) * Math.cos(el) * d);
     } else if (this.mode === 'side') {
       const dist = 42, halfW = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * dist * this.camera.aspect;
       const span = len * BEAT_LEN;

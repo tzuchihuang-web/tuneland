@@ -24,25 +24,59 @@ export const AVATAR_OPTIONS = {
     { id: 's1', label: 'Sky', color: '#5B8DEF' }, { id: 's2', label: 'Coral', color: '#EF6F5E' }, { id: 's3', label: 'Mint', color: '#55C29A' },
     { id: 's4', label: 'Sun', color: '#F2C14E' }, { id: 's5', label: 'Lilac', color: '#A98BE0' }, { id: 's6', label: 'Ink', color: '#2E3A59' },
   ],
+  top: [
+    { id: 'tee', label: 'T-shirt' }, { id: 'hoodie', label: 'Hoodie' }, { id: 'jacket', label: 'Jacket' },
+    { id: 'overalls', label: 'Overalls' }, { id: 'dress', label: 'Dress' }, { id: 'stripes', label: 'Striped tee' },
+  ],
+  pants: [
+    { id: 'p1', label: 'Navy', color: '#33405F' }, { id: 'p2', label: 'Denim', color: '#4A6FA5' }, { id: 'p3', label: 'Khaki', color: '#C9A66B' },
+    { id: 'p4', label: 'Black', color: '#24242C' }, { id: 'p5', label: 'Plum', color: '#7A4A86' },
+  ],
   hat: [
-    { id: 'none', label: 'No hat' }, { id: 'cap', label: 'Cap' }, { id: 'beanie', label: 'Beanie' },
+    { id: 'none', label: 'No hat' }, { id: 'cap', label: 'Cap' }, { id: 'beanie', label: 'Beanie' }, { id: 'bucket', label: 'Bucket hat' },
     { id: 'crown', label: 'Note crown', unlock: 'all-five' }, { id: 'headphones', label: 'Headphones', unlock: 'first-ride' },
+  ],
+  extra: [
+    { id: 'none', label: 'Nothing' }, { id: 'glasses', label: 'Glasses' }, { id: 'shades', label: 'Sunglasses' },
+    { id: 'scarf', label: 'Scarf' }, { id: 'backpack', label: 'Backpack' }, { id: 'bowtie', label: 'Bow tie' },
   ],
 };
 
-export function defaultLook() { return { skin: 'skin2', hair: 'short', hairColor: 'h1', shirt: 's1', hat: 'none' }; }
+// The guide can be dressed too: its colour, its eyes and something on top.
+export const GUIDE_OPTIONS = {
+  color: [
+    { id: 'sun', label: 'Sun', color: '#FFD23A' }, { id: 'mint', label: 'Mint', color: '#6FD8B0' }, { id: 'coral', label: 'Coral', color: '#FF8A72' },
+    { id: 'sky', label: 'Sky', color: '#7AB8FF' }, { id: 'lilac', label: 'Lilac', color: '#B79CFF' }, { id: 'pink', label: 'Pink', color: '#FF9FCB' },
+  ],
+  eyes: [{ id: 'dots', label: 'Dots' }, { id: 'round', label: 'Round' }, { id: 'happy', label: 'Smiley' }, { id: 'sleepy', label: 'Sleepy' }],
+  topper: [
+    { id: 'none', label: 'Nothing' }, { id: 'antenna', label: 'Antenna' }, { id: 'bow', label: 'Bow' }, { id: 'leaf', label: 'Leaf' },
+    { id: 'tophat', label: 'Top hat' }, { id: 'note', label: 'Music note' },
+  ],
+};
+export function defaultGuide() { return { name: '', color: 'sun', eyes: 'dots', topper: 'none' }; }
+
+export function defaultLook() { return { skin: 'skin2', hair: 'short', hairColor: 'h1', shirt: 's1', top: 'tee', pants: 'p1', hat: 'none', extra: 'none' }; }
 const pick = (list, id) => (list.find(o => o.id === id) || list[0]);
+const shade = hex => '#' + new THREE.Color(hex).multiplyScalar(0.78).getHexString();
 
 export function buildAvatar(look = defaultLook()) {
   const g = new THREE.Group();
   const skin = pick(AVATAR_OPTIONS.skin, look.skin).color;
   const shirt = pick(AVATAR_OPTIONS.shirt, look.shirt).color;
   const hairC = pick(AVATAR_OPTIONS.hairColor, look.hairColor).color;
+  const pants = pick(AVATAR_OPTIONS.pants, look.pants).color, top = look.top || 'tee';
   // legs, body, arms, head
-  g.add(cube('#33405f', 0.2, 0.45, 0.22, -0.12, 0.23, 0), cube('#33405f', 0.2, 0.45, 0.22, 0.12, 0.23, 0));
-  g.add(cube(shirt, 0.56, 0.55, 0.32, 0, 0.72, 0));
+  g.add(cube(pants, 0.2, 0.45, 0.22, -0.12, 0.23, 0), cube(pants, 0.2, 0.45, 0.22, 0.12, 0.23, 0));
+  g.add(cube(top === 'overalls' ? pants : shirt, 0.56, 0.55, 0.32, 0, 0.72, 0));
   const armL = cube(shirt, 0.16, 0.5, 0.18, -0.37, 0.72, 0), armR = cube(shirt, 0.16, 0.5, 0.18, 0.37, 0.72, 0);
   g.add(armL, armR);
+  // Outfit details, all on the front (+z) or around the body.
+  if (top === 'overalls') g.add(cube(shirt, 0.56, 0.16, 0.33, 0, 0.92, 0), cube(pants, 0.08, 0.2, 0.02, -0.16, 0.92, 0.17), cube(pants, 0.08, 0.2, 0.02, 0.16, 0.92, 0.17), cube('#F2C14E', 0.06, 0.06, 0.02, -0.16, 0.86, 0.18), cube('#F2C14E', 0.06, 0.06, 0.02, 0.16, 0.86, 0.18));
+  if (top === 'hoodie') g.add(cube(shirt, 0.5, 0.26, 0.12, 0, 0.98, -0.2), cube('#ffffff', 0.03, 0.16, 0.02, -0.07, 0.86, 0.17), cube('#ffffff', 0.03, 0.16, 0.02, 0.07, 0.86, 0.17), cube(shade(shirt), 0.32, 0.12, 0.02, 0, 0.58, 0.17));
+  if (top === 'jacket') g.add(cube('#FFFDF6', 0.18, 0.5, 0.02, 0, 0.72, 0.17), cube(shade(shirt), 0.04, 0.5, 0.02, -0.11, 0.72, 0.172), cube(shade(shirt), 0.04, 0.5, 0.02, 0.11, 0.72, 0.172));
+  if (top === 'dress') g.add(cube(shirt, 0.66, 0.26, 0.4, 0, 0.42, 0), cube(shade(shirt), 0.56, 0.06, 0.33, 0, 0.62, 0));
+  if (top === 'stripes') for (const y of [0.56, 0.72, 0.88]) g.add(cube('#FFFDF6', 0.57, 0.06, 0.33, 0, y, 0));
   g.add(cube(skin, 0.58, 0.58, 0.52, 0, 1.3, 0));
   // face (front = +z)
   g.add(cube('#1d1d1d', 0.08, 0.1, 0.02, -0.13, 1.33, 0.265), cube('#1d1d1d', 0.08, 0.1, 0.02, 0.13, 1.33, 0.265));
@@ -56,6 +90,15 @@ export function buildAvatar(look = defaultLook()) {
   if (hat === 'beanie') g.add(cube('#55C29A', 0.66, 0.28, 0.6, 0, 1.7, 0), cube('#ffffff', 0.18, 0.12, 0.18, 0, 1.9, 0));
   if (hat === 'crown') { [['#E4505D', -0.24], ['#F08A2C', -0.12], ['#E8B923', 0], ['#2FA37A', 0.12], ['#4B78DB', 0.24]].forEach(([c, x]) => g.add(cube(c, 0.11, 0.26, 0.11, x, 1.74, 0.2))); g.add(cube('#E8B923', 0.62, 0.08, 0.56, 0, 1.62, 0)); }
   if (hat === 'headphones') g.add(cube('#2E3A59', 0.7, 0.08, 0.14, 0, 1.66, 0), cube('#2E3A59', 0.1, 0.24, 0.2, -0.33, 1.32, 0), cube('#2E3A59', 0.1, 0.24, 0.2, 0.33, 1.32, 0));
+  if (hat === 'bucket') g.add(cube('#C9A66B', 0.62, 0.22, 0.58, 0, 1.7, 0), cube('#C9A66B', 0.8, 0.05, 0.76, 0, 1.6, 0));
+  const extra = look.extra;
+  if (extra === 'glasses' || extra === 'shades') {
+    const c = extra === 'shades' ? '#1B1540' : '#2E3A59', lens = extra === 'shades' ? '#1B1540' : '#BFE3FF';
+    g.add(cube(lens, 0.16, 0.12, 0.02, -0.13, 1.33, 0.272), cube(lens, 0.16, 0.12, 0.02, 0.13, 1.33, 0.272), cube(c, 0.5, 0.03, 0.02, 0, 1.385, 0.274));
+  }
+  if (extra === 'scarf') g.add(cube('#E4505D', 0.6, 0.12, 0.36, 0, 1.0, 0), cube('#E4505D', 0.12, 0.3, 0.04, 0.14, 0.85, 0.18));
+  if (extra === 'backpack') g.add(cube('#E8B923', 0.42, 0.44, 0.16, 0, 0.74, -0.24), cube('#C99A1E', 0.3, 0.14, 0.04, 0, 0.64, -0.33));
+  if (extra === 'bowtie') g.add(cube('#E4505D', 0.1, 0.1, 0.03, -0.07, 0.97, 0.17), cube('#E4505D', 0.1, 0.1, 0.03, 0.07, 0.97, 0.17), cube('#B8323F', 0.05, 0.06, 0.04, 0, 0.97, 0.175));
   g.userData = { armL, armR };
   return g;
 }
@@ -75,13 +118,26 @@ export const GUIDE_SHAPES = {
 };
 GUIDE_SHAPES.happy = GUIDE_SHAPES.cube;
 
-export function buildGuide() {
+export function buildGuide(opts = defaultGuide()) {
   const g = new THREE.Group();
-  const blocks = GUIDE_SHAPES.cube.blocks.map(b => { const m = cube('#FFD23A', ...b.s, ...b.p); g.add(m); return m; });
-  const face = new THREE.Group();
-  const eyeL = cube('#1B1540', 0.12, 0.16, 0.02, -0.18, 0.1, 0), eyeR = cube('#1B1540', 0.12, 0.16, 0.02, 0.18, 0.1, 0);
-  const mouth = cube('#1B1540', 0.26, 0.05, 0.02, 0, -0.16, 0);
+  const body = pick(GUIDE_OPTIONS.color, opts.color).color;
+  const blocks = GUIDE_SHAPES.cube.blocks.map(b => { const m = cube(body, ...b.s, ...b.p); g.add(m); return m; });
+  const face = new THREE.Group(), ink = '#1B1540';
+  let eyeL, eyeR;
+  if (opts.eyes === 'round') { eyeL = cube(ink, 0.16, 0.16, 0.02, -0.18, 0.1, 0); eyeR = cube(ink, 0.16, 0.16, 0.02, 0.18, 0.1, 0); face.add(cube('#ffffff', 0.05, 0.05, 0.03, -0.15, 0.13, 0.005), cube('#ffffff', 0.05, 0.05, 0.03, 0.21, 0.13, 0.005)); }
+  else if (opts.eyes === 'happy') { eyeL = new THREE.Group(); eyeR = new THREE.Group(); for (const [e, x] of [[eyeL, -0.18], [eyeR, 0.18]]) { e.add(cube(ink, 0.05, 0.05, 0.02, -0.06, 0.07, 0), cube(ink, 0.06, 0.05, 0.02, 0, 0.11, 0), cube(ink, 0.05, 0.05, 0.02, 0.06, 0.07, 0)); e.position.x = x; } }
+  else if (opts.eyes === 'sleepy') { eyeL = cube(ink, 0.16, 0.04, 0.02, -0.18, 0.08, 0); eyeR = cube(ink, 0.16, 0.04, 0.02, 0.18, 0.08, 0); }
+  else { eyeL = cube(ink, 0.12, 0.16, 0.02, -0.18, 0.1, 0); eyeR = cube(ink, 0.12, 0.16, 0.02, 0.18, 0.1, 0); }
+  const mouth = cube(ink, 0.26, 0.05, 0.02, 0, -0.16, 0);
   face.add(eyeL, eyeR, mouth); face.position.set(0, 0.1, 0.455); g.add(face);
+  // Something on top rides along with the face, so it stays on the guide whatever shape it takes.
+  const top = new THREE.Group(); top.position.set(0, 0.36, -0.45); face.add(top);
+  const t = opts.topper;
+  if (t === 'antenna') top.add(cube('#2E3A59', 0.05, 0.3, 0.05, 0, 0.15, 0), cube('#E4505D', 0.14, 0.14, 0.14, 0, 0.34, 0));
+  if (t === 'bow') top.add(cube('#E4505D', 0.2, 0.16, 0.1, -0.13, 0.08, 0.1), cube('#E4505D', 0.2, 0.16, 0.1, 0.13, 0.08, 0.1), cube('#B8323F', 0.08, 0.1, 0.12, 0, 0.08, 0.1));
+  if (t === 'leaf') { top.add(cube('#6B4428', 0.05, 0.16, 0.05, 0, 0.08, 0)); const l = cube('#55C29A', 0.24, 0.08, 0.14, 0.1, 0.17, 0); l.rotation.z = 0.4; top.add(l); }
+  if (t === 'tophat') top.add(cube('#1B1540', 0.5, 0.05, 0.5, 0, 0.03, 0), cube('#1B1540', 0.34, 0.32, 0.34, 0, 0.21, 0), cube('#E4505D', 0.35, 0.06, 0.35, 0, 0.09, 0));
+  if (t === 'note') top.add(cube('#1B1540', 0.04, 0.34, 0.04, 0.06, 0.2, 0), cube('#1B1540', 0.14, 0.1, 0.1, 0, 0.04, 0), cube('#1B1540', 0.12, 0.05, 0.04, 0.12, 0.34, 0));
   g.userData = { blocks, face, eyeL, eyeR, mouth, shape: 'cube', t: 0 };
   return g;
 }

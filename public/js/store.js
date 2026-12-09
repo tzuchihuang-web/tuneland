@@ -1,7 +1,7 @@
 // Player profile, progress and saved coasters.
 // v1 keeps everything in the browser; the same interface will be backed by Supabase once keys are set.
 import { clampSong, emptySong, toBase64Url, fromBase64Url } from './song.js';
-import { defaultLook } from './avatar.js';
+import { defaultLook, defaultGuide } from './avatar.js';
 
 const KEY = 'tuneland.v1';
 
@@ -32,9 +32,9 @@ function riderCode() { return 'Rider-' + String(Math.floor(1000 + Math.random() 
 export function freshProfile() {
   return {
     id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()),
-    name: '', code: riderCode(), look: defaultLook(), env: 'meadow', created: false,
+    name: '', code: riderCode(), look: defaultLook(), guide: defaultGuide(), env: 'meadow', created: false,
     song: emptySong(), stations: {}, achievements: [], coasters: [],
-    settings: { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, muted: false },
+    settings: { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, muted: false, music: true },
   };
 }
 

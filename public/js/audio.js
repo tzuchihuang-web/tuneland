@@ -183,4 +183,105 @@ export class Engine {
   }
 }
 
+// Park music: a light, bouncy original loop for the park and the setup screens, plus now and then the far-off
+// screams and cheers of other visitors on the rides. It all stops while your own song plays (stations and rides),
+// so it never mixes with the music you are building. Made from the piano and xylophone samples and a little synthesis.
+const BGM = {
+  bpm: 124,
+  // Eight bars: C, G, Am, F, C, G, F, G.
+  chords: [[48, 60, 64, 67], [43, 59, 62, 67], [45, 60, 64, 69], [41, 60, 65, 69], [48, 60, 64, 67], [43, 59, 62, 67], [41, 60, 65, 69], [43, 59, 62, 67]],
+  // A skipping tune in eighth notes ([midi, eighths], 0 = rest), 64 eighths long.
+  tune: [[76, 1], [79, 1], [84, 2], [83, 1], [81, 1], [79, 2], [74, 1], [76, 1], [79, 2], [0, 2], [76, 2],
+    [72, 1], [76, 1], [81, 2], [79, 1], [77, 1], [76, 2], [77, 1], [76, 1], [74, 2], [0, 2], [72, 2],
+    [76, 1], [79, 1], [84, 2], [83, 1], [81, 1], [79, 2], [81, 1], [79, 1], [77, 2], [76, 2], [74, 2],
+    [72, 1], [74, 1], [76, 2], [77, 1], [76, 1], [74, 2], [71, 1], [72, 1], [74, 2], [0, 2], [67, 2]],
+};
+Engine.prototype.setMusic = function (on) {
+  this.musicWanted = on;
+  if (!this.ctx || !this.buffers.piano) return;
+  if (!this.buffers.xylophone && !this.loadingXylo) { this.loadingXylo = true; this.loadInstrument('xylophone').catch(() => {}); }
+  if (!this.bgmGain) { this.bgmGain = this.ctx.createGain(); this.bgmGain.gain.value = 0; this.bgmGain.connect(this.master); }
+  const t = this.ctx.currentTime;
+  this.bgmGain.gain.cancelScheduledValues(t); this.bgmGain.gain.setTargetAtTime(on ? 0.5 : 0, t, on ? 0.5 : 0.2);
+  if (on && !this.bgmTimer) {
+    this.bgmStart = t + 0.1; this.bgmUntil = 0; this.nextCrowd = t + 6 + Math.random() * 6;
+    this.bgmTimer = setInterval(() => this.scheduleMusic(), 120); this.scheduleMusic();
+  }
+  if (!on && this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } // notes already queued fade out with the gain
+};
+Engine.prototype.scheduleMusic = function () {
+  if (!this.bgmTimer) return;
+  const spb = 60 / BGM.bpm, len = BGM.chords.length * 4, now = (this.ctx.currentTime - this.bgmStart) / spb, horizon = now + 1.0 / spb;
+  if (!this.tuneAt) { this.tuneAt = new Map(); let e = 0; for (const [m, d] of BGM.tune) { if (m) this.tuneAt.set(e, [m, d]); e += d; } }
+  while (this.bgmUntil < horizon) {
+    const beat = this.bgmUntil, inLap = beat - Math.floor(beat / len) * len, bar = Math.floor(inLap / 4), ch = BGM.chords[bar], at = this.bgmStart + beat * spb;
+    const step = Math.round((inLap % 4) * 2), eighth = Math.round(inLap * 2); // eighth-note step in the bar, and in the loop
+    // Bouncy bass: root, octave, fifth.
+    const bass = { 0: ch[0], 3: ch[0] + 12, 4: ch[0] + 7, 6: ch[0] }[step];
+    if (bass) this.bgmNote('piano', bass, spb * 0.45, at, 0.32);
+    // Off-beat chord stabs.
+    if (step % 2 === 1) for (const m of ch.slice(1)) this.bgmNote('piano', m, spb * 0.22, at, 0.075);
+    // The tune on xylophone (piano until the xylophone has loaded).
+    const n = this.tuneAt.get(eighth); if (n) this.bgmNote(this.buffers.xylophone ? 'xylophone' : 'piano', n[0], n[1] * spb * 0.45, at, 0.24);
+    // A soft shaker on every eighth, a touch louder on the off-beats.
+    this.bgmShaker(at, step % 2 ? 0.05 : 0.025);
+    this.bgmUntil += 0.5;
+  }
+  // Now and then: other visitors screaming on the coaster, or a cheer from the crowd.
+  if (this.ctx.currentTime > this.nextCrowd) { Math.random() < 0.65 ? this.screams() : this.cheer(); this.nextCrowd = this.ctx.currentTime + 9 + Math.random() * 12; }
+};
+Engine.prototype.bgmNote = function (inst, midi, durSec, when, gain) {
+  const bank = this.buffers[inst]; if (!bank) return;
+  let best = null; for (const m of bank.keys()) if (best === null || Math.abs(m - midi) < Math.abs(best - midi)) best = m;
+  const src = this.ctx.createBufferSource(); src.buffer = bank.get(best); src.playbackRate.value = Math.pow(2, (midi - best) / 12);
+  const g = this.ctx.createGain(), t0 = Math.max(when, this.ctx.currentTime), end = t0 + durSec;
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(gain, t0 + 0.006); g.gain.setValueAtTime(gain, end); g.gain.exponentialRampToValueAtTime(0.0005, end + 0.35);
+  src.connect(g); g.connect(this.bgmGain); src.start(t0); src.stop(end + 0.4); src.onended = () => g.disconnect();
+};
+Engine.prototype.noiseBuf = function () {
+  if (!this.noise) { const n = this.ctx.sampleRate * 0.2, b = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; this.noise = b; }
+  if (!this.longNoise) { const n = this.ctx.sampleRate * 2, b = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; this.longNoise = b; }
+};
+Engine.prototype.bgmShaker = function (when, gain) {
+  this.noiseBuf();
+  const t = Math.max(when, this.ctx.currentTime), src = this.ctx.createBufferSource(); src.buffer = this.noise;
+  const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6000;
+  const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.07);
+  src.connect(hp); hp.connect(g); g.connect(this.bgmGain); src.start(t); src.stop(t + 0.09);
+};
+// One far-off voice: a sung vowel (two formants) that sweeps up and falls, like "wheee!" or "woo-hoo!".
+Engine.prototype.voice = function (t, { f0, peak, dur, vowel = 'ee', gain = 0.12, pan = 0 }) {
+  const c = this.ctx, osc = c.createOscillator(); osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(f0, t); osc.frequency.exponentialRampToValueAtTime(peak, t + dur * 0.3); osc.frequency.exponentialRampToValueAtTime(f0 * 0.8, t + dur);
+  const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 6 + Math.random() * 2; lg.gain.value = peak * 0.025; lfo.connect(lg); lg.connect(osc.frequency);
+  const F = vowel === 'oo' ? [380, 900] : vowel === 'ah' ? [800, 1300] : [320, 2400];
+  const out = c.createGain(); out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(gain, t + 0.06); out.gain.setValueAtTime(gain, t + dur * 0.7); out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  for (const [f, q, k] of [[F[0], 6, 1], [F[1], 9, 0.55]]) { const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; const kg = c.createGain(); kg.gain.value = k; osc.connect(bp); bp.connect(kg); kg.connect(out); }
+  // Far away: softened and placed to one side.
+  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
+  const panner = c.createStereoPanner ? c.createStereoPanner() : null; if (panner) panner.pan.value = pan;
+  out.connect(lp); if (panner) { lp.connect(panner); panner.connect(this.bgmGain); } else lp.connect(this.bgmGain);
+  osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+};
+// A coaster full of riders going over a drop: a few "wheee!"s, one after another.
+Engine.prototype.screams = function () {
+  const t = this.ctx.currentTime + 0.05, pan = Math.random() * 1.4 - 0.7, n = 2 + Math.floor(Math.random() * 3);
+  for (let k = 0; k < n; k++) {
+    const f0 = 230 + Math.random() * 220;
+    this.voice(t + k * (0.08 + Math.random() * 0.15), { f0, peak: f0 * (1.8 + Math.random() * 0.6), dur: 1.0 + Math.random() * 0.6, vowel: Math.random() < 0.5 ? 'ee' : 'ah', gain: 0.1, pan: pan + (Math.random() - 0.5) * 0.3 });
+  }
+};
+// A cheer from a crowd: a swell of noise shaped like voices, with a couple of "woo-hoo!"s on top.
+Engine.prototype.cheer = function () {
+  this.noiseBuf();
+  const c = this.ctx, t = c.currentTime + 0.05, pan = Math.random() * 1.4 - 0.7;
+  const src = c.createBufferSource(); src.buffer = this.longNoise;
+  const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1100; bp.Q.value = 0.8;
+  const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+  const panner = c.createStereoPanner ? c.createStereoPanner() : null; if (panner) panner.pan.value = pan;
+  src.connect(bp); bp.connect(g); if (panner) { g.connect(panner); panner.connect(this.bgmGain); } else g.connect(this.bgmGain);
+  src.start(t); src.stop(t + 1.9);
+  for (let k = 0; k < 3; k++) { const f0 = 260 + Math.random() * 180; this.voice(t + 0.1 + k * 0.22, { f0, peak: f0 * 1.5, dur: 0.45, vowel: 'oo', gain: 0.08, pan }); this.voice(t + 0.32 + k * 0.22, { f0: f0 * 1.2, peak: f0 * 1.9, dur: 0.5, vowel: 'oo', gain: 0.08, pan }); }
+};
+
 export const engine = new Engine();

@@ -1,68 +1,75 @@
 # Tuneland
 
-一站一站建立自己的歌，再把它變成可以搭乘、可以分享的 3D 方塊雲霄飛車。
-設計文件：Tuneland 遊戲設計文件（Claude Docs）。
+Build a song one station at a time and watch it turn into a 3D roller coaster you can ride and share.
+Every hill, colour, lamp and tree on the coaster comes from the music.
 
-## 本機執行
+Live: https://tuneland.vercel.app/ (the earlier block-style look is kept at `/classic/` and on the `voxel-style` branch).
+
+## Run locally
 
 ```
 npm start
 ```
 
-然後打開 http://localhost:4173 。不需要安裝任何套件，Three.js 已內建在 `public/vendor/`。
+Then open http://localhost:4173. Nothing to install: Three.js is vendored in `public/vendor/`.
+`npm run check` syntax-checks every script.
 
-## 上線（Vercel）
+## Deploy (Vercel)
 
-1. Vercel → Add New → Project → Import Git Repository → 選 `tuneland`
-2. Framework Preset 選 **Other**，其他保持預設（`vercel.json` 已指定 `public` 為輸出資料夾）
-3. Deploy
+1. Vercel → Add New → Project → Import Git Repository → `tuneland`
+2. Framework preset: **Other**. `vercel.json` already sets `public` as the output folder.
+3. Deploy. Every push to `main` deploys again.
 
-## 第一版內容
+## Cloud (Supabase)
 
-| 部分 | 內容 |
-| --- | --- |
-| 角色設定 | 暱稱（可留空，自動給 Rider 編號）、膚色、髮型、髮色、衣服、帽子 |
-| 環境 | 草原（水上、星空之後的版本開放） |
-| 起點 | 從零開始，或載入示範曲 “Meadow Steps” |
-| 站 1 High & Low | 音格排旋律，C D E G A 兩個八度，8 或 16 小節 |
-| 站 2 Long & Short | 選音符改長短，或刪掉變成休止 |
-| 站 3 Fast & Slow | 60–160 BPM，滑桿、預設、Tap |
-| 站 4 Platform | 取曲名、搭乘、分享連結、存到 My coasters（最多 10 首） |
-| 成就 | 7 個，部分解鎖帽子 |
-| 存檔 | 存在瀏覽器，選單裡有存檔碼可備份或換裝置 |
+Optional. Without it the game saves in the browser and share links carry the whole song.
 
-## 音樂資料如何變成畫面
+1. Create a Supabase project and turn on **Authentication → Sign In / Providers → Allow anonymous sign-ins**.
+2. Run `supabase/schema.sql` in the SQL editor (tables, row level security, the ride counter).
+3. Put the project URL and the publishable key in `public/js/cloud.js`. Never put the service role key in the site.
 
-所有 coaster 上的視覺都來自音樂資料：
+With it, progress syncs to an anonymous account, share links are short (`#/c/<id>`), and rides by other people are counted.
 
-| 音樂 | 畫面 |
-| --- | --- |
-| 音高 | 軌道高度（每半音 0.42 單位），抵達新高度的時間點剛好是聽到新音的時候 |
-| 音名 | 軌道中央色帶與音符牌的顏色，加上符號（C ■、D ●、E ▲、G ✚、A ◆）|
-| 長短 | 每段軌道的長度；一拍永遠是 2 單位，所以長短只改形狀 |
-| 休止 | 軌道維持高度、中央色帶變成淡灰 |
-| 速度 | 只改車速與樹擺動的頻率，軌道形狀不變 |
-| 拍子 | 每拍一根枕木，每小節一根支柱、一棵樹，樹每拍擺一次 |
-| 每個音 | 旁邊一朵同色的花，音響起時開花，開多久跟音長一樣 |
+## The stations
 
-## 檔案
+| Station | What you change | What it changes on the coaster |
+| --- | --- | --- |
+| High & Low | Pitch of each note | Track height |
+| Long & Short | Note lengths and rests | Length of each stretch |
+| Fast & Slow | Tempo (60–160 BPM) | Car speed, how fast trees sway (stars twinkle) |
+| Loud & Soft | Each bar soft, medium or loud | Trees, rabbits, boats, the Milky Way; long rests become tunnels |
+| Beat | Claps or a drum kit, or your own kick/snare/hi-hat pattern | Lamps beside the track (constellations at night) |
+| Chords | A chord per bar | Colour blocks on the bar sleepers, the colour of the sky haze |
+| Voices | Bass, accompaniment, harmony | Extra tracks with a partner riding each |
+| Timbre | Piano, xylophone, harp, flute | What the melody track is made of |
+| Platform | Name, ride, share, save | Ride the coaster and step off at the exit platform |
 
-- `public/js/song.js`：歌曲資料模型、示範曲、分享連結編碼
-- `public/js/audio.js`：取樣播放與拍子時鐘（整個遊戲唯一的時間來源）
-- `public/js/track.js`：由歌曲產生軌道
-- `public/js/world.js`：3D 世界、環境、鏡頭
-- `public/js/main.js`：畫面流程、各站、搭乘、分享、選單
-- `public/js/grid.js`：可用鍵盤操作的音格
-- `public/js/store.js`：存檔、成就、字詞過濾
-- `public/audio/`：CC0 取樣，來源見 `CREDITS.txt`
+Environments: meadow, water and starry night. The music rules are the same everywhere; only what shows them changes.
 
-## 無障礙
+## Also in the park
 
-目標 WCAG 2.2 AA。全部操作可用鍵盤、焦點清楚、顏色都附符號、點擊目標至少 24px、
-減少動態模式（搭乘改用側面視角）、閃爍不超過每秒 3 次、畫面變化有螢幕閱讀器朗讀。
-每個畫面都用 axe-core 自動檢查過，0 個違規；仍建議再用螢幕閱讀器實際測一次。
+- **Wardrobe**: change your rider's clothes any time and dress up the guide (colour, eyes, something on top, a name).
+- **Explore**: drag to look around the park, scroll or pinch to zoom, Shift-drag to slide; the view buttons do the same.
+- **Park music**: a calm original piano loop in the park. It stops while your own song plays and can be turned off in the menu.
+- **Share links**: a coaster you have shared keeps its link, so you can copy it again from the Platform, the ride summary or My coasters.
 
-## 之後
+## Files
 
-- 接上 Supabase（匿名存檔、分享統計）
-- 第二版：強弱、拍點、和弦三站，水上環境
+- `public/js/song.js`: song model, demo song, share-link encoding
+- `public/js/audio.js`: sampled instruments, the beat clock (the single source of time) and the park music
+- `public/js/track.js`: builds the coaster from the song
+- `public/js/world.js`: the 3D park, environments and cameras
+- `public/js/soft.js`: helpers for the soft low-poly look
+- `public/js/avatar.js`: the rider, the guide, the car and the voice partners
+- `public/js/parkdecor.js`: park decoration and landmarks
+- `public/js/main.js`: screens, stations, rides, sharing, wardrobe and menu
+- `public/js/cloud.js`: Supabase auth, profile sync, shared coasters
+- `public/js/grid.js`: the keyboard-friendly note grid
+- `public/js/store.js`: saving, badges and the word filter
+- `public/audio/`: CC0 samples, see `CREDITS.txt`
+
+## Accessibility
+
+Target: WCAG 2.2 AA. Everything works with a keyboard, focus is always visible, every colour comes with a symbol,
+targets are at least 24px, reduced motion is honoured (rides use the side view), nothing flashes more than three
+times a second, and changes are announced to screen readers. Screens are checked with axe-core.

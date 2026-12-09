@@ -2,7 +2,7 @@
 import { World } from './world.js';
 import { engine } from './audio.js';
 import { renderGrid, beatLabel, lengthWords } from './grid.js';
-import { AVATAR_OPTIONS } from './avatar.js';
+import { AVATAR_OPTIONS, GUIDE_OPTIONS, defaultLook, defaultGuide } from './avatar.js';
 import { ENVIRONMENTS, TEMPO, LENGTHS, noteName, pitchStyle, BEATS_PER_BAR, SCALE, SCALE_FULL, DYNAMICS, CHORDS, CHORD_IDS, PROGRESSIONS, INSTRUMENTS, MELODY_INSTRUMENTS, VOICES, VOICE_IDS } from './config.js';
 import { Conversation } from './dialogue.js';
 import { heightAt } from './track.js';
@@ -56,8 +56,10 @@ function show(name, modeClass = name) {
   $('hud').hidden = !['hub', 'station'].includes(name);
   $('bubble').hidden = name !== 'hub';
   world.guideDock = name === 'station';
-  world.resize(); syncBadgeCount();
+  world.resize(); syncBadgeCount(); syncMusic();
 }
+// Park music plays in the park and while you set up your rider; it stops whenever your own song can play.
+function syncMusic() { engine.setMusic(P.settings.music !== false && ['hub', 'setup'].includes(screen)); }
 let toastTimer;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3400); }
 function announce(msg) { const a = $('announce'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 30); }
@@ -98,7 +100,7 @@ async function enter(muted) {
   try { await engine.unlock(); await engine.loadInstrument('piano'); } catch { toast('Sound could not load. You can still play muted.'); }
   await Promise.race([cloudReady, new Promise(r => setTimeout(r, 2500))]);
   engine.setMuted(P.settings.muted); syncSoundBtn();
-  route();
+  route(); syncMusic();
   checkCrowd();
 }
 $('btn-enter').addEventListener('click', () => enter(false));
@@ -152,8 +154,12 @@ function renderSetup() {
       ${radios('skin', 'Skin', AVATAR_OPTIONS.skin, P.look.skin, sw)}
       ${radios('hair', 'Hair', AVATAR_OPTIONS.hair, P.look.hair)}
       ${radios('hairColor', 'Hair colour', AVATAR_OPTIONS.hairColor, P.look.hairColor, sw)}
-      ${radios('shirt', 'Shirt', AVATAR_OPTIONS.shirt, P.look.shirt, sw)}
-      ${radios('hat', 'Hat', AVATAR_OPTIONS.hat, P.look.hat)}`;
+      ${radios('top', 'Outfit', AVATAR_OPTIONS.top, P.look.top)}
+      ${radios('shirt', 'Outfit colour', AVATAR_OPTIONS.shirt, P.look.shirt, sw)}
+      ${radios('pants', 'Trousers', AVATAR_OPTIONS.pants, P.look.pants, sw)}
+      ${radios('hat', 'Hat', AVATAR_OPTIONS.hat, P.look.hat)}
+      ${radios('extra', 'Extra', AVATAR_OPTIONS.extra, P.look.extra)}
+      <p class="small">You can change clothes, and dress up your guide, any time from the Wardrobe button at the top.</p>`;
     body.querySelectorAll('input[type=radio]').forEach(r => r.addEventListener('change', () => { P.look[r.name] = r.value; world.setLook(P.look); save(); }));
     $('nm').addEventListener('input', e => { P.name = store.cleanText(e.target.value, 24); save(); });
   } else if (setupStep === 2) {
@@ -206,7 +212,7 @@ function hubTick(force) {
   if (!P.welcomed) {
     P.welcomed = true; save();
     return hubTalk.start([
-      { say: `Hi ${riderName()}! I'm your guide. I'm a cube, but I change shape to show you how music works.`, next: 'Hi!' },
+      { say: `Hi ${riderName()}! I'm ${P.guide?.name ? P.guide.name + ', ' : ''}your guide. I'm a cube, but I change shape to show you how music works.`, next: 'Hi!' },
       { say: 'See the coaster behind us? It is your song. Every station changes one part of the music, and the track changes with it.', next: 'Got it', overview: true },
       { say: `Let's start at ${nextStation().name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(spot(nextStation())) }] },
     ]);
@@ -286,8 +292,10 @@ const held = new Set();
 const WALK_KEYS = { ArrowRight: [1, 0], KeyD: [1, 0], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] };
 let walkSign = 1, freshPress = false;
 function heldWalkDir() {
-  let dx = 0, dz = 0; for (const k of held) if (WALK_KEYS[k]) { dx += WALK_KEYS[k][0]; dz += WALK_KEYS[k][1]; }
-  if (!dx && !dz) return 0;
+  let kx = 0, kz = 0; for (const k of held) if (WALK_KEYS[k]) { kx += WALK_KEYS[k][0]; kz += WALK_KEYS[k][1]; }
+  if (!kx && !kz) return 0;
+  // Keys follow the screen, so when you turn the camera, turn the keys with it.
+  const yaw = world.hubView.yaw, dx = kx * Math.cos(yaw) + kz * Math.sin(yaw), dz = -kx * Math.sin(yaw) + kz * Math.cos(yaw);
   const t = world.curve.getTangentAt(Math.max(0, Math.min(1, world.walkS / world.pathLen)));
   const along = (t.x * dx + t.z * dz) / Math.hypot(dx, dz);
   if ((Math.abs(along) > 0.25 || freshPress) && along) walkSign = Math.sign(along); // on a bend that runs straight toward you, keep going the same way
@@ -681,11 +689,12 @@ function renderStation() {
     body.innerHTML = `<label class="field" for="title">Song name (optional)</label>
       <input id="title" class="text-input" maxlength="30" value="${esc(song.title)}" placeholder="Untitled" style="max-width:520px">
       <p class="small">${song.bars} bars, ${song.melody.length} notes, ${song.bpm} BPM. The ride lasts ${Math.round(S.durationSeconds(song))} seconds.${song.remixOf ? ` Remix of a coaster by ${esc(song.remixOf)}.` : ''}</p>
-      <div class="row"><button class="btn primary" id="ride-me">Ride my coaster</button><button class="btn ghost" id="share-me">Get share link</button><button class="btn ghost" id="keep-me">Save to My coasters</button><button class="btn ghost" id="new-me">Start a new coaster</button></div>
+      <div class="row"><button class="btn primary" id="ride-me">Ride my coaster</button><button class="btn ghost" id="share-me">${existingShare(song) ? 'Copy share link' : 'Get share link'}</button><button class="btn ghost" id="keep-me">Save to My coasters</button><button class="btn ghost" id="new-me">Start a new coaster</button></div>
       <div id="share-box"></div>`;
     $('title').addEventListener('input', e => { song.title = store.cleanText(e.target.value, 30); save(); updateGoals(); });
     $('ride-me').addEventListener('click', () => { dock.emit('ride'); startRide(P.song, { share: false }); });
-    $('share-me').addEventListener('click', () => makeShare());
+    $('share-me').addEventListener('click', () => { const url = existingShare(song); if (url) { copyText(url); showShared($('share-box'), url); } else makeShare(); });
+    { const url = existingShare(song); if (url) showShared($('share-box'), url); }
     $('keep-me').addEventListener('click', keepCoaster);
     $('new-me').addEventListener('click', () => newCoaster());
   }
@@ -808,14 +817,20 @@ async function cloudShareUrl() {
   }
   return `${location.origin}${location.pathname}#/c/${id}`;
 }
+// The link this song already has, if it was shared before (no network needed).
+function existingShare(song = P.song) { try { const au = { n: riderName() }, id = P.shares?.[S.encodeSong(song, au)] || P.shares?.[S.encodeSong(S.clampSong(S.cloneSong(song)), au)]; return id ? `${location.origin}${location.pathname}#/c/${id}` : null; } catch { return null; } }
+async function copyText(text, field) { try { await navigator.clipboard.writeText(text); toast('Link copied.'); } catch { field?.select(); toast('Press Ctrl+C or Cmd+C to copy.'); } }
+// Shows a link that already exists right away, with a Copy button, without asking the cloud again.
+function showShared(target, url) {
+  target.innerHTML = `<label class="field" for="share-url">Share link</label><input id="share-url" class="text-input" readonly value="${esc(url)}" style="max-width:640px"><div class="row"><button class="btn primary small-btn" id="copy-share">Copy link</button></div><p class="small">You shared this coaster before, so it keeps the same link.</p>`;
+  $('copy-share').addEventListener('click', () => copyText(url, $('share-url')));
+}
 async function makeShare(target = $('share-box')) {
   target.innerHTML = '<p class="small" role="status">Making your share link…</p>';
   let url, cloudLink = true;
   try { url = await cloudShareUrl(); } catch { url = shareUrl(); cloudLink = false; }
   target.innerHTML = `<label class="field" for="share-url">Share link</label><input id="share-url" class="text-input" readonly value="${esc(url)}" style="max-width:640px"><div class="row"><button class="btn primary small-btn" id="copy-share">Copy link</button></div><p class="small">Anyone with this link can ride your coaster. It shows your name or rider code (${esc(riderName())}).${cloudLink ? ' Rides by other people are counted toward the Crowd Pleaser badge.' : ' The cloud could not be reached, so this longer link carries the whole song and rides are not counted.'}</p>`;
-  $('copy-share').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { $('share-url').select(); toast('Press Ctrl+C or Cmd+C to copy.'); }
-  });
+  $('copy-share').addEventListener('click', () => copyText(url, $('share-url')));
   $('share-url').focus(); $('share-url').select();
   award('first-share'); updateGoals(); dock.emit('share');
 }
@@ -958,8 +973,10 @@ function rideSummary() {
     { label: 'Back to the park', run: backToPark },
     { label: 'Start a new coaster', run: () => newCoaster() },
     { label: 'Save to My coasters', keepOpen: true, run: (btn) => { keepCoaster(); btn.disabled = true; btn.textContent = 'Saved'; } },
-    { label: 'Share coaster', primary: true, keepOpen: true, run: (btn) => { makeShare($('dlg-share')); btn.textContent = 'Link ready'; btn.disabled = true; } },
+    existingShare() ? { label: 'Copy share link', primary: true, keepOpen: true, run: () => copyText(existingShare(), $('share-url')) }
+      : { label: 'Share coaster', primary: true, keepOpen: true, run: (btn) => { makeShare($('dlg-share')); btn.textContent = 'Link ready'; btn.disabled = true; } },
   ]);
+  if (existingShare()) showShared($('dlg-share'), existingShare());
   $('song-title').addEventListener('input', e => { P.song.title = store.cleanText(e.target.value, 30); save(); });
   wireChartPlayer(P.song);
 }
@@ -1018,13 +1035,14 @@ $('btn-badges').addEventListener('click', openBadges);
 // ---------- menu ----------
 $('btn-menu').addEventListener('click', openMenu);
 function openMenu() {
-  const mine = P.coasters.length ? `<ul class="list">${P.coasters.map((c, i) => `<li><b>${esc(c.title || 'Untitled')}</b><br><span class="small">${c.bars} bars, ${c.melody.length} notes, ${c.bpm} BPM</span><div class="row"><button class="btn ghost small-btn" data-load="${i}">Load</button><button class="btn ghost small-btn" data-del="${i}">Delete</button></div></li>`).join('')}</ul>` : '<p class="small">No saved coasters yet. Use Save to My coasters at the Platform.</p>';
+  const mine = P.coasters.length ? `<ul class="list">${P.coasters.map((c, i) => `<li><b>${esc(c.title || 'Untitled')}</b><br><span class="small">${c.bars} bars, ${c.melody.length} notes, ${c.bpm} BPM</span><div class="row"><button class="btn ghost small-btn" data-load="${i}">Load</button>${existingShare(c) ? `<button class="btn ghost small-btn" data-copy="${esc(existingShare(c))}">Copy link</button>` : ''}<button class="btn ghost small-btn" data-del="${i}">Delete</button></div></li>`).join('')}</ul>` : '<p class="small">No saved coasters yet. Use Save to My coasters at the Platform.</p>';
   const d = dialog('Menu', `
     <h3>Settings</h3>
     <label class="switch"><input type="checkbox" id="set-rm" ${P.settings.reducedMotion ? 'checked' : ''}> Reduce motion (rides use the side view)</label>
     <label class="switch"><input type="checkbox" id="set-mute" ${P.settings.muted ? 'checked' : ''}> Mute sound</label>
+    <label class="switch"><input type="checkbox" id="set-music" ${P.settings.music !== false ? 'checked' : ''}> Park music (plays in the park, stops while your song plays)</label>
     <fieldset class="inline-choice"><legend>Where your coaster runs</legend>${Object.entries(ENVIRONMENTS).map(([id, e]) => `<label class="mini-choice"><input type="radio" name="menu-env" value="${id}" ${P.song.env === id ? 'checked' : ''} ${envLocked(e) ? 'disabled' : ''}><span>${esc(e.label)}${envLocked(e) ? ' (locked: save three coasters)' : ''}</span></label>`).join('')}</fieldset>
-    <h3>My coasters</h3><div class="row"><button class="btn primary small-btn" id="menu-new">Start a new coaster</button></div>${mine}
+    <h3>My coasters</h3><div class="row"><button class="btn primary small-btn" id="menu-new">Start a new coaster</button>${existingShare() ? `<button class="btn ghost small-btn" data-copy="${esc(existingShare())}">Copy link to the coaster you're building</button>` : ''}</div>${mine}
     <h3>Save code</h3><p class="small">Your progress is saved in this browser. Copy this code to keep a backup or move to another device.</p>
     <textarea id="code-out" class="code-box" readonly aria-label="Your save code">${esc(store.saveCode(P))}</textarea>
     <div class="row"><button class="btn ghost small-btn" id="code-copy">Copy save code</button></div>
@@ -1033,6 +1051,8 @@ function openMenu() {
   [{ label: 'Close', primary: true }]);
   $('set-rm').addEventListener('change', e => { P.settings.reducedMotion = e.target.checked; world.reducedMotion = e.target.checked; document.body.classList.toggle('reduced-motion', e.target.checked); if (e.target.checked && world.mode === 'ride') { world.mode = 'side'; syncViewBtn(); } save(); });
   $('set-mute').addEventListener('change', e => { P.settings.muted = e.target.checked; engine.setMuted(e.target.checked); syncSoundBtn(); save(); });
+  $('set-music').addEventListener('change', e => { P.settings.music = e.target.checked; save(); syncMusic(); });
+  d.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy)));
   d.querySelectorAll('input[name=menu-env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); if (station) engine.setSong(P.song); toast(`Your coaster now runs in: ${ENVIRONMENTS[r.value].label}.`); }));
   $('menu-new').addEventListener('click', () => newCoaster());
   $('code-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('code-out').value); toast('Save code copied.'); } catch { $('code-out').select(); } });
@@ -1049,10 +1069,86 @@ $('brand').addEventListener('click', e => { e.preventDefault(); if (screen === '
 document.addEventListener('visibilitychange', () => { if (document.hidden && engine.playing) { engine.pause(); syncPlayBtn(); if (screen === 'ride') $('ride-pause').textContent = 'Resume'; } });
 window.addEventListener('hashchange', () => { if (location.hash.startsWith('#/ride?c=')) route(); });
 
+
+// ---------- wardrobe: change clothes and dress up the guide, any time ----------
+$('btn-wardrobe').addEventListener('click', openWardrobe);
+function openWardrobe() {
+  P.look = { ...defaultLook(), ...P.look }; P.guide = { ...defaultGuide(), ...(P.guide || {}) };
+  const gr = (name, legend, list, cur, fmt) => radios(name, legend, list, cur, fmt).replace(/name="(\w+)"/g, 'name="w-$1"');
+  const d = dialog('Wardrobe', `
+    <canvas id="wd-preview" class="wardrobe-preview" width="520" height="260" role="img" aria-label="Your rider and your guide, as they look now"></canvas>
+    <h3>Your rider</h3>
+    ${gr('top', 'Outfit', AVATAR_OPTIONS.top, P.look.top)}
+    ${gr('shirt', 'Outfit colour', AVATAR_OPTIONS.shirt, P.look.shirt, sw)}
+    ${gr('pants', 'Trousers', AVATAR_OPTIONS.pants, P.look.pants, sw)}
+    ${gr('hair', 'Hair', AVATAR_OPTIONS.hair, P.look.hair)}
+    ${gr('hairColor', 'Hair colour', AVATAR_OPTIONS.hairColor, P.look.hairColor, sw)}
+    ${gr('skin', 'Skin', AVATAR_OPTIONS.skin, P.look.skin, sw)}
+    ${gr('hat', 'Hat', AVATAR_OPTIONS.hat, P.look.hat)}
+    ${gr('extra', 'Extra', AVATAR_OPTIONS.extra, P.look.extra)}
+    <h3>Your guide</h3>
+    <label class="field" for="g-name">Guide's name (optional)</label>
+    <input id="g-name" class="text-input" maxlength="16" value="${esc(P.guide.name || '')}" placeholder="Your guide">
+    ${radios('g-color', 'Colour', GUIDE_OPTIONS.color, P.guide.color, sw)}
+    ${radios('g-eyes', 'Eyes', GUIDE_OPTIONS.eyes, P.guide.eyes)}
+    ${radios('g-topper', 'On top', GUIDE_OPTIONS.topper, P.guide.topper)}`, [{ label: 'Done', primary: true }]);
+  const pv = wardrobePreview($('wd-preview'));
+  d.querySelectorAll('input[name^="w-"]').forEach(r => r.addEventListener('change', () => { P.look[r.name.slice(2)] = r.value; world.setLook(P.look); pv.refresh(); save(); }));
+  d.querySelectorAll('input[name^="g-"]').forEach(r => r.addEventListener('change', () => { P.guide[r.name.slice(2)] = r.value; world.setGuide(P.guide); pv.refresh(); save(); }));
+  $('g-name').addEventListener('input', e => { P.guide.name = store.cleanText(e.target.value, 16); save(); });
+  d.addEventListener('close', () => pv.dispose(), { once: true });
+}
+// A small turntable of your rider and your guide inside the Wardrobe.
+function wardrobePreview(canvas) {
+  const THREE = world.THREE, r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(2, devicePixelRatio)); r.setSize(canvas.clientWidth || 520, canvas.clientHeight || 260, false);
+  const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 5, 6); scene.add(sun);
+  const cam = new THREE.PerspectiveCamera(30, 2, 0.1, 50); cam.position.set(0, 1.4, 6.2); cam.lookAt(0, 0.9, 0);
+  let rider, guide, raf, t = 0;
+  const refresh = () => {
+    if (rider) scene.remove(rider); if (guide) scene.remove(guide);
+    rider = world.makeAvatar(P.look); rider.position.set(-0.9, 0, 0); rider.scale.setScalar(1.25);
+    guide = world.makeGuide(P.guide); guide.position.set(1.0, 0.95, 0); guide.scale.setScalar(1.1);
+    scene.add(rider, guide);
+  };
+  const loop = () => { t += 0.016; const a = P.settings.reducedMotion ? 0.35 : Math.sin(t * 0.8) * 0.6; rider.rotation.y = a; guide.rotation.y = -a; r.render(scene, cam); raf = requestAnimationFrame(loop); };
+  refresh(); loop();
+  return { refresh, dispose: () => { cancelAnimationFrame(raf); r.dispose(); } };
+}
+
+// ---------- the park view: zoom, turn and slide to explore ----------
+{
+  const cv = $('world'), pts = new Map(); let pinch = 0;
+  const inHub = () => screen === 'hub' && !$('dlg').open;
+  cv.addEventListener('wheel', e => { if (!inHub()) return; e.preventDefault(); world.zoomBy(Math.exp(e.deltaY * 0.0012)); syncViewBtns(); }, { passive: false });
+  cv.addEventListener('pointerdown', e => { if (!inHub()) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }); cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if (!p || !inHub()) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2) { const [a, b] = [...pts.values()], dist = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) world.zoomBy(pinch / dist); pinch = dist; }
+    else if (p.pan) world.panBy(dx, dy); else world.orbitBy(-dx * 0.006, dy * 0.004);
+    syncViewBtns();
+  });
+  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = 0; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('contextmenu', e => { if (inHub()) e.preventDefault(); });
+  $('view-in').addEventListener('click', () => { world.zoomBy(0.8); syncViewBtns(); });
+  $('view-out').addEventListener('click', () => { world.zoomBy(1.25); syncViewBtns(); });
+  $('view-reset').addEventListener('click', () => { world.resetView(); syncViewBtns(); });
+  document.addEventListener('keydown', e => {
+    if (!inHub() || isField(e.target)) return;
+    if (e.key === '+' || e.key === '=') { world.zoomBy(0.8); syncViewBtns(); }
+    else if (e.key === '-' || e.key === '_') { world.zoomBy(1.25); syncViewBtns(); }
+    else if (e.key === '0') { world.resetView(); syncViewBtns(); }
+  });
+}
+function syncViewBtns() { $('view-reset').disabled = !world.viewChanged; }
+
 // ---------- loop ----------
 world.reducedMotion = P.settings.reducedMotion;
 engine.setMuted(P.settings.muted); syncSoundBtn();
-world.setLook(P.look); refreshWorldSong();
+world.setLook(P.look); world.setGuide({ ...defaultGuide(), ...(P.guide || {}) }); refreshWorldSong();
 if (location.hash.startsWith('#/ride?c=')) $('btn-enter').textContent = 'Open the coaster';
 let last = performance.now(), uiTick = 0;
 function placeDock() {
