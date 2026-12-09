@@ -201,7 +201,8 @@ Engine.prototype.setParkLevels = function (music, crowd) {
   this.musicVol = music; this.crowdVol = crowd;
   if (this.musicWanted !== undefined) this.setMusic(this.musicWanted);
 };
-Engine.prototype.setMusic = function (on) {
+// fade: seconds to fade out over (boarding the coaster); otherwise the music stops quickly.
+Engine.prototype.setMusic = function (on, fade = 0) {
   this.musicWanted = on;
   if (!this.ctx || !this.buffers.piano) return;
   if (!this.buffers.xylophone && !this.loadingXylo) { this.loadingXylo = true; this.loadInstrument('xylophone').catch(() => {}); }
@@ -210,13 +211,15 @@ Engine.prototype.setMusic = function (on) {
   const music = this.musicVol ?? 0.7, crowd = this.crowdVol ?? 1, t = this.ctx.currentTime;
   on = on && (music > 0 || crowd > 0);
   // Music tops out at 0.5 (the default, 70 %, is 0.35); the crowd keeps its earlier level, 0.5, at 100 %.
-  this.bgmGain.gain.cancelScheduledValues(t); this.bgmGain.gain.setTargetAtTime(on ? 0.5 * music : 0, t, on ? 0.5 : 0.2);
-  this.crowdGain.gain.cancelScheduledValues(t); this.crowdGain.gain.setTargetAtTime(on ? 0.5 * crowd : 0, t, 0.2);
+  const fadeTo = (param, v, tc) => { param.cancelScheduledValues(t); if (!on && fade) { param.setValueAtTime(param.value, t); param.linearRampToValueAtTime(0, t + fade); } else param.setTargetAtTime(v, t, tc); };
+  fadeTo(this.bgmGain.gain, on ? 0.5 * music : 0, on ? 0.5 : 0.2);
+  fadeTo(this.crowdGain.gain, on ? 0.5 * crowd : 0, 0.2);
   if (on && !this.bgmTimer) {
     this.bgmStart = t + 0.1; this.bgmUntil = 0; this.nextCrowd = t + 6 + Math.random() * 6;
     this.bgmTimer = setInterval(() => this.scheduleMusic(), 120); this.scheduleMusic();
   }
-  if (!on && this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } // notes already queued fade out with the gain
+  if (!on && this.bgmTimer && fade) { clearTimeout(this.fadeT); this.fadeT = setTimeout(() => { if (!this.musicWanted && this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } }, fade * 1000); }
+  else if (!on && this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } // notes already queued fade out with the gain
 };
 Engine.prototype.scheduleMusic = function () {
   if (!this.bgmTimer) return;

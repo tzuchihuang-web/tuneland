@@ -45,7 +45,13 @@ export function load() {
   } catch { return freshProfile(); }
 }
 // Older saves: badges that no longer exist (Long & Short merged into Notes) are dropped, so counts stay right.
-function tidy(p) { p.song = clampSong(p.song); p.achievements = (p.achievements || []).filter(id => ACHIEVEMENTS.some(a => a.id === id)); delete p.stations?.length; return p; }
+// Coasters made before progress was kept per coaster take the progress you had then.
+function legacyProgress(p, s) {
+  if (!s || s.progress) return;
+  s.progress = {}; for (const [id, v] of Object.entries(p.stations || {})) if (v?.done) s.progress[id] = true;
+  s.rode = !!p.stations?.platform?.rode;
+}
+function tidy(p) { p.song = clampSong(p.song); legacyProgress(p, p.song); (p.coasters || []).forEach(c => legacyProgress(p, c)); p.achievements = (p.achievements || []).filter(id => ACHIEVEMENTS.some(a => a.id === id)); delete p.stations?.length; return p; }
 export function save(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage full or blocked */ } }
 
 export const displayName = p => (p.name || '').trim() || p.code;

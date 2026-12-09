@@ -33,6 +33,16 @@ const rectDist = (r, x, z) => {
 const areaDist = (a, x, z) => { const [lx, lz] = rot2(-a.rot, x - a.off.x, z - a.off.z); return rectDist(a.rect, lx, lz); };
 // A point of an area's own layout, placed in the park.
 const areaPoint = (a, x, z) => { const [wx, wz] = rot2(a.rot, x, z); return new THREE.Vector3(wx + a.off.x, 0, wz + a.off.z); };
+// Do two placed plots (rect turned by a, at x, z) come within gap of each other? Separating-axis test.
+function boxesTouch(p, q, gap) {
+  const corners = b => [[b.rect.x0 - gap / 2, b.rect.z0 - gap / 2], [b.rect.x1 + gap / 2, b.rect.z0 - gap / 2], [b.rect.x1 + gap / 2, b.rect.z1 + gap / 2], [b.rect.x0 - gap / 2, b.rect.z1 + gap / 2]].map(([x, z]) => { const [wx, wz] = rot2(b.a, x, z); return [b.x + wx, b.z + wz]; });
+  const A = corners(p), B = corners(q);
+  for (const b of [p, q]) for (const [ax, az] of [rot2(b.a, 1, 0), rot2(b.a, 0, 1)]) {
+    const proj = pts => pts.map(([x, z]) => x * ax + z * az), pa = proj(A), pb = proj(B);
+    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+  }
+  return true;
+}
 // Ride footprints (radius), for keeping them clear of each other and of the plots.
 const RIDE_R = { carousel: 8.5, ferris: 10, drop: 5, teacups: 9, swing: 9 };
 // The park plan, in park coordinates (the plaza at 0, 0). list: [{ plot, song }].
@@ -43,18 +53,30 @@ export function parkLayout(list, rideIds) {
   const hw = Math.max(...sorted.map(p => { const r = plotRect(p.song); return (r.x1 - r.x0) / 2; })) + 12;
   const R = n < 3 ? 56 : Math.max(56, hw / Math.tan(Math.PI / n));
   const poses = new Map();
-  sorted.forEach((p, k) => {
-    const ang = 2 * Math.PI * k / n, ux = Math.sin(ang), uz = Math.cos(ang), a = Math.atan2(-ux, -uz), r = plotRect(p.song);
-    const [fx, fz] = rot2(a, (r.x0 + r.x1) / 2, r.z1);
-    const pose = { x: R * ux - fx, z: R * uz - fz, a, rect: r };
-    const [ex, ez] = rot2(a, PARK.path[0][0] + 3, PARK.path[0][1] + 4); pose.entrance = [pose.x + ex, pose.z + ez];
-    poses.set(p.plot, pose);
-  });
+  // A little randomness (the same every time for the same plot): each plot is nudged round the ring, out from
+  // the plaza and turned a bit, so the park does not look like a perfect circle. If that makes two plots touch,
+  // the nudges shrink until they don't.
+  const rand = (k, salt) => { const x = Math.sin(k * 127.1 + salt * 311.7) * 43758.5453; return x - Math.floor(x); };
+  const place = jit => {
+    poses.clear();
+    sorted.forEach((p, k) => {
+      const ang = 2 * Math.PI * k / n + (n > 1 ? (rand(p.plot, 1) - 0.5) * 0.45 * Math.PI * 2 / n : 0) * jit, rad = R * (1 + 0.18 * jit) + (8 + rand(p.plot, 2) * 34) * jit;
+      const ux = Math.sin(ang), uz = Math.cos(ang), a = Math.atan2(-ux, -uz) + (rand(p.plot, 3) - 0.5) * 0.5 * jit, r = plotRect(p.song);
+      const [fx, fz] = rot2(a, (r.x0 + r.x1) / 2, r.z1);
+      const pose = { x: rad * ux - fx, z: rad * uz - fz, a, rect: r };
+      const [ex, ez] = rot2(a, PARK.path[0][0] - 2, PARK.path[0][1] + 12); pose.entrance = [pose.x + ex, pose.z + ez];
+      poses.set(p.plot, pose);
+    });
+    const list = [...poses.values()];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (boxesTouch(list[i], list[j], 10)) return false;
+    // Keep the plaza clear too.
+    return list.every(q => { const [lx, lz] = rot2(-q.a, -q.x, -q.z); return rectDist(q.rect, lx, lz) > 30; });
+  };
+  for (const jit of [1, 0.8, 0.6, 0.4, 0.2, 0]) if (place(jit)) break;
   // How far every plot reaches from the plaza.
   let reach = 0;
   for (const q of poses.values()) for (const [cx, cz] of [[q.rect.x0, q.rect.z0], [q.rect.x1, q.rect.z0], [q.rect.x0, q.rect.z1], [q.rect.x1, q.rect.z1]]) { const [wx, wz] = rot2(q.a, cx, cz); reach = Math.max(reach, Math.hypot(q.x + wx, q.z + wz)); }
   // Rides: try spots all over the plaza and keep the one with the most room around it.
-  const segDist = (px, pz, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(px - ax - dx * t, pz - az - dz * t); };
   const rides = [];
   for (const id of rideIds) {
     const rr = RIDE_R[id] || 8; let best = null;
@@ -63,7 +85,7 @@ export function parkLayout(list, rideIds) {
       let room = rad - 9 - rr; // the fountain in the middle
       for (const q of poses.values()) {
         const [lx, lz] = rot2(-q.a, x - q.x, z - q.z); room = Math.min(room, rectDist(q.rect, lx, lz) - rr - 3);
-        room = Math.min(room, segDist(x, z, 0, 0, q.entrance[0], q.entrance[1]) - rr - 3);
+        room = Math.min(room, Math.hypot(x - q.entrance[0], z - q.entrance[1]) - rr - 10);
       }
       for (const o of rides) room = Math.min(room, Math.hypot(x - o.x, z - o.z) - rr - o.r - 3);
       if (!best || room > best.room + 0.01) best = { x, z, room, r: rr, id };
@@ -395,7 +417,7 @@ export class World {
 
   // Rebuild everything that depends on the song.
   setSong(song) {
-    this.song = song;
+    this.song = song; this.songVersion = (this.songVersion || 0) + 1;
     this.applyEnv(ENV_LOOK[song.env] ? song.env : 'meadow');
     disposeGroup(this.coaster); this.scene.remove(this.coaster);
     this.coaster = buildTrack(song, { tunnels: this.showTunnels !== false, env: ENV_LOOK[song.env] ? song.env : 'meadow' }); this.scene.add(this.coaster);
@@ -498,7 +520,7 @@ export class World {
       this.landmarks.add(obj); return { ...def, obj };
     });
   }
-  // The plaza: paving and a fountain in the middle, and a path out to each plot's entrance.
+  // The plaza: paving and a fountain in the middle.
   buildPlaza(L) {
     if (this.plazaGroup) { disposeGroup(this.plazaGroup); this.landmarks.remove(this.plazaGroup); }
     const g = new THREE.Group(); this.plazaGroup = g; this.landmarks.add(g);
@@ -509,10 +531,6 @@ export class World {
     const col = mesh(new THREE.CylinderGeometry(0.5, 0.7, 3, 10), rim); col.position.y = 2; g.add(col);
     const bowl = mesh(new THREE.CylinderGeometry(1.8, 0.6, 0.6, 16), rim); bowl.position.y = 3.4; g.add(bowl);
     const spout = mesh(new THREE.IcosahedronGeometry(0.7, 1), smat(0xbfe6ff)); spout.position.y = 4.2; g.add(spout); this.fountain = spout;
-    for (const q of L.poses.values()) {
-      const [ex, ez] = q.entrance, len = Math.hypot(ex, ez), seg = mesh(new THREE.BoxGeometry(3.4, 0.1, Math.max(0, len - 14)), pave);
-      seg.position.set(ex / len * (len + 14) / 2, 0.04, ez / len * (len + 14) / 2); seg.rotation.y = Math.atan2(ex, ez); seg.receiveShadow = true; g.add(seg);
-    }
   }
   ride(id) { return (this.rides || []).find(r => r.id === id)?.obj; }
   // Frame a ride while its game is open: the whole ride in view, left of the game panel.
@@ -609,7 +627,7 @@ export class World {
   }
   stopPoint(zone, i) { const p = this.pathPoint(this.spotS[i]); return areaPoint(this.areas[zone + 1], p.x, p.z); }
   // A plot's entrance (the start of its path), just outside the gate.
-  entrancePoint(zone) { return areaPoint(this.areas[zone + 1], PARK.path[0][0] + 3, PARK.path[0][1] + 4); }
+  entrancePoint(zone) { return areaPoint(this.areas[zone + 1], PARK.path[0][0] - 2, PARK.path[0][1] + 12); }
   // The park plan for the map: plots and rides in park coordinates, and you.
   mapData() {
     const L = this.layout; if (!L) return null;
@@ -619,8 +637,29 @@ export class World {
       const r = q.rect, corners = [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].map(([x, zz]) => { const [a, b] = rot2(q.a, x, zz); return [q.x + a, q.z + b]; });
       return { plot, ...z, corners, entrance: q.entrance };
     });
-    return { R: L.R, reach: L.reach, plots, rides: L.rides.map(r => ({ id: r.id, x: r.x, z: r.z, name: RIDES.find(d => d.id === r.id).name })),
+    return { R: L.R, reach: L.reach, S: L.reach + 24, plots, rides: L.rides.map(r => ({ id: r.id, x: r.x, z: r.z, name: RIDES.find(d => d.id === r.id).name })),
       me: { x: A.x + wx, z: A.z + wz, yaw: this.hubView.yaw + A.a } };
+  }
+  // A picture of the whole park seen from straight above, north (park -z) up, centred on the plaza and S units
+  // to each side. Drawn once and kept until the park changes. Returns { canvas, S }.
+  mapImage(size = 1024) {
+    const L = this.layout; if (!L) return null;
+    const key = this.parkKey + ':' + this.songVersion + ':' + this.ridesKey;
+    if (this._map && this._map.key === key) return this._map;
+    const A = L.poses.get(this.activePlot), S = L.reach + 24;
+    const cam = new THREE.OrthographicCamera(-S, S, S, -S, 1, 2000);
+    cam.position.set(this.plaza.x, 800, this.plaza.z);
+    const [ux, uz] = rot2(-A.a, 0, -1); cam.up.set(ux, 0, uz); cam.lookAt(this.plaza.x, 0, this.plaza.z); cam.updateMatrixWorld();
+    const hide = [this.walker, this.guide, this.starField, this.milkyWay, this.car].filter(Boolean), was = hide.map(o => o.visible), fog = this.scene.fog, park = this.park.visible;
+    hide.forEach(o => { o.visible = false; }); this.scene.fog = null; this.park.visible = true;
+    const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 }); rt.texture.colorSpace = THREE.SRGBColorSpace;
+    this.renderer.setRenderTarget(rt); this.renderer.render(this.scene, cam); this.renderer.setRenderTarget(null);
+    const px = new Uint8Array(size * size * 4); this.renderer.readRenderTargetPixels(rt, 0, 0, size, size, px); rt.dispose();
+    hide.forEach((o, i) => { o.visible = was[i]; }); this.scene.fog = fog; this.park.visible = park;
+    const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'), img = g.createImageData(size, size);
+    for (let y = 0; y < size; y++) img.data.set(px.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4); // GL rows run bottom up
+    g.putImageData(img, 0, 0);
+    this._map = { key, canvas: c, S }; return this._map;
   }
   // Park coordinates to your current frame (for the map's "go there").
   fromPark(x, z) { const A = this.layout.poses.get(this.activePlot), [lx, lz] = rot2(-A.a, x - A.x, z - A.z); return new THREE.Vector3(lx, 0, lz); }
