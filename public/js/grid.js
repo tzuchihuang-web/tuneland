@@ -1,4 +1,4 @@
-// Note grid used by the High & Low and Long & Short stations.
+// Note grid used by the Notes station (pitch and length).
 // Rows = pitch (high at the top), columns = time. Fully keyboard operable (roving tab stop).
 import { SCALE, noteName, pitchStyle, BEATS_PER_BAR } from './config.js';
 import { totalBeats } from './song.js';
@@ -86,7 +86,7 @@ export function beatLabel(beat) {
   const whole = Math.floor(inBar) + 1, half = inBar % 1 ? ' and a half' : '';
   return `bar ${bar}, beat ${whole}${half}`;
 }
-export function lengthWords(d) { return d === 0.5 ? 'half a beat' : d === 1 ? '1 beat' : `${d} beats`; }
+export function lengthWords(d) { return d === 0.5 ? 'half a beat' : d === 1 ? '1 beat' : `${Math.floor(d)}${d % 1 ? '½' : ''} beats`; }
 
 function cellLabel(song, midi, beat) {
   const here = song.melody.find(n => n.midi === midi && beat >= n.start && beat < n.start + n.dur);

@@ -196,13 +196,22 @@ const BGM = {
     [76, 1], [79, 1], [84, 2], [83, 1], [81, 1], [79, 2], [81, 1], [79, 1], [77, 2], [76, 2], [74, 2],
     [72, 1], [74, 1], [76, 2], [77, 1], [76, 1], [74, 2], [71, 1], [72, 1], [74, 2], [0, 2], [67, 2]],
 };
+// Levels from the menu, 0 to 1: the music loop and the crowd sounds are set apart.
+Engine.prototype.setParkLevels = function (music, crowd) {
+  this.musicVol = music; this.crowdVol = crowd;
+  if (this.musicWanted !== undefined) this.setMusic(this.musicWanted);
+};
 Engine.prototype.setMusic = function (on) {
   this.musicWanted = on;
   if (!this.ctx || !this.buffers.piano) return;
   if (!this.buffers.xylophone && !this.loadingXylo) { this.loadingXylo = true; this.loadInstrument('xylophone').catch(() => {}); }
   if (!this.bgmGain) { this.bgmGain = this.ctx.createGain(); this.bgmGain.gain.value = 0; this.bgmGain.connect(this.master); }
-  const t = this.ctx.currentTime;
-  this.bgmGain.gain.cancelScheduledValues(t); this.bgmGain.gain.setTargetAtTime(on ? 0.5 : 0, t, on ? 0.5 : 0.2);
+  if (!this.crowdGain) { this.crowdGain = this.ctx.createGain(); this.crowdGain.gain.value = 0; this.crowdGain.connect(this.master); }
+  const music = this.musicVol ?? 0.7, crowd = this.crowdVol ?? 1, t = this.ctx.currentTime;
+  on = on && (music > 0 || crowd > 0);
+  // Music tops out at 0.5 (the default, 70 %, is 0.35); the crowd keeps its earlier level, 0.5, at 100 %.
+  this.bgmGain.gain.cancelScheduledValues(t); this.bgmGain.gain.setTargetAtTime(on ? 0.5 * music : 0, t, on ? 0.5 : 0.2);
+  this.crowdGain.gain.cancelScheduledValues(t); this.crowdGain.gain.setTargetAtTime(on ? 0.5 * crowd : 0, t, 0.2);
   if (on && !this.bgmTimer) {
     this.bgmStart = t + 0.1; this.bgmUntil = 0; this.nextCrowd = t + 6 + Math.random() * 6;
     this.bgmTimer = setInterval(() => this.scheduleMusic(), 120); this.scheduleMusic();
@@ -260,7 +269,7 @@ Engine.prototype.voice = function (t, { f0, peak, dur, vowel = 'ee', gain = 0.12
   // Far away: softened and placed to one side.
   const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2600;
   const panner = c.createStereoPanner ? c.createStereoPanner() : null; if (panner) panner.pan.value = pan;
-  out.connect(lp); if (panner) { lp.connect(panner); panner.connect(this.bgmGain); } else lp.connect(this.bgmGain);
+  out.connect(lp); if (panner) { lp.connect(panner); panner.connect(this.crowdGain); } else lp.connect(this.crowdGain);
   osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
 };
 // A coaster full of riders going over a drop: a few "wheee!"s, one after another.
@@ -279,7 +288,7 @@ Engine.prototype.cheer = function () {
   const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1100; bp.Q.value = 0.8;
   const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
   const panner = c.createStereoPanner ? c.createStereoPanner() : null; if (panner) panner.pan.value = pan;
-  src.connect(bp); bp.connect(g); if (panner) { g.connect(panner); panner.connect(this.bgmGain); } else g.connect(this.bgmGain);
+  src.connect(bp); bp.connect(g); if (panner) { g.connect(panner); panner.connect(this.crowdGain); } else g.connect(this.crowdGain);
   src.start(t); src.stop(t + 1.9);
   for (let k = 0; k < 3; k++) { const f0 = 260 + Math.random() * 180; this.voice(t + 0.1 + k * 0.22, { f0, peak: f0 * 1.5, dur: 0.45, vowel: 'oo', gain: 0.08, pan }); this.voice(t + 0.32 + k * 0.22, { f0: f0 * 1.2, peak: f0 * 1.9, dur: 0.5, vowel: 'oo', gain: 0.08, pan }); }
 };

@@ -32,11 +32,14 @@ export function pitchStyle(midi) { return PITCH_STYLE[midi % 12] || { color: '#9
 
 export const TEMPO = { min: 60, max: 160, default: 96 };
 
+// The common note values of 4/4 music, shortest first. The grid works in half beats, so the eighth note is the shortest.
 export const LENGTHS = [
-  { beats: 0.5, name: 'Short', detail: 'half a beat' },
-  { beats: 1, name: 'Beat', detail: 'one beat' },
-  { beats: 2, name: 'Long', detail: 'two beats' },
-  { beats: 4, name: 'Very long', detail: 'four beats' },
+  { beats: 0.5, name: 'Eighth', detail: '½ beat' },
+  { beats: 1, name: 'Quarter', detail: '1 beat' },
+  { beats: 1.5, name: 'Dotted quarter', detail: '1½ beats' },
+  { beats: 2, name: 'Half', detail: '2 beats' },
+  { beats: 3, name: 'Dotted half', detail: '3 beats' },
+  { beats: 4, name: 'Whole', detail: '4 beats' },
 ];
 
 // Loud & Soft: one level per bar.

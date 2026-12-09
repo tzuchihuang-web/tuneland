@@ -7,8 +7,7 @@ const KEY = 'tuneland.v1';
 
 export const ACHIEVEMENTS = [
   { id: 'first-ticket', name: 'First Ticket', how: 'Finish setting up your rider.', reward: 'Badge' },
-  { id: 'station-pitch', name: 'High & Low Explorer', how: 'Finish the High & Low station.', reward: 'Badge' },
-  { id: 'station-length', name: 'Long & Short Explorer', how: 'Finish the Long & Short station.', reward: 'Badge' },
+  { id: 'station-pitch', name: 'Notes Explorer', how: 'Finish the Notes station.', reward: 'Badge' },
   { id: 'station-tempo', name: 'Fast & Slow Explorer', how: 'Finish the Fast & Slow station.', reward: 'Badge' },
   { id: 'station-dynamics', name: 'Loud & Soft Explorer', how: 'Finish the Loud & Soft station.', reward: 'Badge' },
   { id: 'station-beat', name: 'Beat Explorer', how: 'Finish the Beat station.', reward: 'Badge' },
@@ -34,7 +33,7 @@ export function freshProfile() {
     id: (crypto.randomUUID && crypto.randomUUID()) || String(Date.now()),
     name: '', code: riderCode(), look: defaultLook(), guide: defaultGuide(), env: 'meadow', created: false,
     song: emptySong(), stations: {}, achievements: [], coasters: [],
-    settings: { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, muted: false, music: true },
+    settings: { reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, muted: false, musicVol: 70, crowdVol: 100 },
   };
 }
 
@@ -42,9 +41,11 @@ export function load() {
   try {
     const raw = localStorage.getItem(KEY); if (!raw) return freshProfile();
     const p = { ...freshProfile(), ...JSON.parse(raw) };
-    p.song = clampSong(p.song); return p;
+    return tidy(p);
   } catch { return freshProfile(); }
 }
+// Older saves: badges that no longer exist (Long & Short merged into Notes) are dropped, so counts stay right.
+function tidy(p) { p.song = clampSong(p.song); p.achievements = (p.achievements || []).filter(id => ACHIEVEMENTS.some(a => a.id === id)); delete p.stations?.length; return p; }
 export function save(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage full or blocked */ } }
 
 export const displayName = p => (p.name || '').trim() || p.code;
@@ -55,11 +56,11 @@ export function unlock(p, id) {
   return ACHIEVEMENTS.find(a => a.id === id);
 }
 
-export function fromData(d) { const p = { ...freshProfile(), ...(d || {}) }; p.song = clampSong(p.song); return p; }
+export function fromData(d) { const p = { ...freshProfile(), ...(d || {}) }; return tidy(p); }
 export function saveCode(p) { return 'TL1.' + toBase64Url(JSON.stringify(p)); }
 export function restoreCode(text) {
   const t = text.trim(); if (!t.startsWith('TL1.')) throw new Error('That does not look like a Tuneland save code.');
-  const p = { ...freshProfile(), ...JSON.parse(fromBase64Url(t.slice(4))) }; p.song = clampSong(p.song); return p;
+  const p = { ...freshProfile(), ...JSON.parse(fromBase64Url(t.slice(4))) }; return tidy(p);
 }
 
 // Very small word filter for names and titles shown on share pages.

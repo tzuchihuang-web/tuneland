@@ -14,7 +14,7 @@ const lambert = c => smat(c);
 export const PARK = {
   // Kept well back from the coaster (z = 0), so the trees and boats beside the track never reach it.
   path: [[72, 60], [60, 56], [46, 56], [32, 57], [19, 53], [13, 46], [20, 41], [33, 40.5], [46, 40], [60, 37], [64, 31.5], [53, 28], [41, 27.5], [28, 28], [16, 26], [6, 23], [-6, 20], [-7, 11.5], [-4.5, 6]],
-  spots: [[60, 56], [32, 57], [13, 46], [33, 40.5], [60, 37], [53, 28], [28, 28], [9, 24], [-4.5, 6]],
+  spots: [[60, 56], [13, 46], [33, 40.5], [60, 37], [53, 28], [28, 28], [9, 24], [-4.5, 6]],
 };
 // What each environment looks like. The music rules are the same everywhere.
 const ENV_LOOK = {

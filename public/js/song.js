@@ -56,7 +56,7 @@ export function setPitchAt(song, beat, midi, length = 1) {
   sortMelody(song); return 'added';
 }
 
-// Station 2: set a note's length. Longer notes trim the notes they run into; shorter ones leave a rest.
+// Notes station: set a note's length. Longer notes trim the notes they run into; shorter ones leave a rest.
 export function setLength(song, note, beats) {
   const max = totalBeats(song) - note.start;
   note.dur = Math.max(0.5, Math.min(beats, max));

@@ -34,8 +34,7 @@ With it, progress syncs to an anonymous account, share links are short (`#/c/<id
 
 | Station | What you change | What it changes on the coaster |
 | --- | --- | --- |
-| High & Low | Pitch of each note | Track height |
-| Long & Short | Note lengths and rests | Length of each stretch |
+| Notes | Pitch and length of each note (eighth to whole notes, dotted values) and rests | Track height and length of each stretch |
 | Fast & Slow | Tempo (60–160 BPM) | Car speed, how fast trees sway (stars twinkle) |
 | Loud & Soft | Each bar soft, medium or loud | Trees, rabbits, boats, the Milky Way; long rests become tunnels |
 | Beat | Claps or a drum kit, or your own kick/snare/hi-hat pattern | Lamps beside the track (constellations at night) |
@@ -50,7 +49,7 @@ Environments: meadow, water and starry night. The music rules are the same every
 
 - **Wardrobe**: change your rider's clothes any time and dress up the guide (colour, eyes, something on top, a name).
 - **Explore**: drag to look around the park, scroll or pinch to zoom, Shift-drag to slide; the view buttons do the same.
-- **Park music**: a calm original piano loop in the park. It stops while your own song plays and can be turned off in the menu.
+- **Park sounds**: an upbeat original loop in the park, with now and then the screams and cheers of other riders (synthesised). It stops while your own song plays. Music and crowd volume each have a slider in the menu.
 - **Share links**: a coaster you have shared keeps its link, so you can copy it again from the Platform, the ride summary or My coasters.
 
 ## Files

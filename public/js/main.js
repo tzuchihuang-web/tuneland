@@ -29,15 +29,15 @@ let triedTempos = new Set(), triedInstruments = new Set();
 let focusSel = null, chordBar = 0;
 
 const STATIONS = [
-  { id: 'pitch', num: 1, name: 'High & Low', color: '#E4505D', ach: 'station-pitch' },
-  { id: 'length', num: 2, name: 'Long & Short', color: '#F08A2C', ach: 'station-length' },
-  { id: 'tempo', num: 3, name: 'Fast & Slow', color: '#4B78DB', ach: 'station-tempo' },
-  { id: 'dynamics', num: 4, name: 'Loud & Soft', color: '#B05CC8', ach: 'station-dynamics' },
-  { id: 'beat', num: 5, name: 'Beat', color: '#1B91F8', ach: 'station-beat' },
-  { id: 'chords', num: 6, name: 'Chords', color: '#2FA37A', ach: 'station-chords' },
-  { id: 'voices', num: 7, name: 'Voices', color: '#B0703C', ach: 'station-voices' },
-  { id: 'timbre', num: 8, name: 'Timbre', color: '#D9488F', ach: 'station-timbre' },
-  { id: 'platform', num: 9, name: 'Platform', color: '#1B1540' },
+  // Notes covers both pitch (high and low) and note length (long and short).
+  { id: 'pitch', num: 1, name: 'Notes', color: '#E4505D', ach: 'station-pitch' },
+  { id: 'tempo', num: 2, name: 'Fast & Slow', color: '#4B78DB', ach: 'station-tempo' },
+  { id: 'dynamics', num: 3, name: 'Loud & Soft', color: '#B05CC8', ach: 'station-dynamics' },
+  { id: 'beat', num: 4, name: 'Beat', color: '#1B91F8', ach: 'station-beat' },
+  { id: 'chords', num: 5, name: 'Chords', color: '#2FA37A', ach: 'station-chords' },
+  { id: 'voices', num: 6, name: 'Voices', color: '#B0703C', ach: 'station-voices' },
+  { id: 'timbre', num: 7, name: 'Timbre', color: '#D9488F', ach: 'station-timbre' },
+  { id: 'platform', num: 8, name: 'Platform', color: '#1B1540' },
 ];
 // Where each station sits along the winding path (distance walked, in world units).
 const spot = st => world.spotS[st.num - 1];
@@ -59,7 +59,8 @@ function show(name, modeClass = name) {
   world.resize(); syncBadgeCount(); syncMusic();
 }
 // Park music plays in the park and while you set up your rider; it stops whenever your own song can play.
-function syncMusic() { engine.setMusic(P.settings.music !== false && ['hub', 'setup'].includes(screen)); }
+const parkLevel = k => { const v = P.settings[k]; return typeof v === 'number' ? v : k === 'musicVol' && P.settings.music === false ? 0 : k === 'musicVol' ? 70 : 100; };
+function syncMusic() { engine.setParkLevels(parkLevel('musicVol') / 100, parkLevel('crowdVol') / 100); engine.setMusic(['hub', 'setup'].includes(screen)); }
 let toastTimer;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3400); }
 function announce(msg) { const a = $('announce'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 30); }
@@ -234,8 +235,7 @@ function hubLine(st) {
   if (st.id === 'platform' && isDone(st.id)) return 'Your coaster is ready for another ride. Climb aboard whenever you like.';
   if (isDone(st.id)) return `${st.name} is done. You can go back in and change things any time.`;
   return {
-    pitch: 'This is High & Low. Here you choose how high or low each note is, and the track follows.',
-    length: 'Long & Short is next door. Here notes get longer or shorter, and so do the rails.',
+    pitch: 'This is Notes. Here you choose how high each note is and how long it lasts, and the track follows.',
     tempo: 'Fast & Slow decides how quickly the beats go by. Watch the car and the swaying trees change speed.',
     dynamics: 'Loud & Soft sets how strongly each bar is played. The louder a bar, the busier the park beside it.',
     beat: 'Beat adds a steady clap under your melody. Watch the lamps by the track light up on every clap.',
@@ -347,28 +347,19 @@ const SCRIPTS = {
   // Each station changes exactly one thing in the coaster or the park, and the guide says which.
   // Every highlight outlines the exact control the guide is talking about.
   pitch: () => [
-    { say: 'Welcome to High & Low. Here you decide how high or low each note is. What changes: the height of the track. Nothing else. The car stays parked at the start until you make your first change.', shape: 'stairs', next: 'Show me' },
-    { say: 'In the grid, each column is one beat, so left to right is time. Each row is a note: the higher the row, the higher the note.', shape: 'stairs', highlight: '#grid .note-grid', next: 'OK' },
+    { say: 'Welcome to Notes. Here you decide two things about every note: how high it is and how long it lasts. What changes: the height of the track and the length of each rail. The car stays parked at the start until you make your first change.', shape: 'stairs', next: 'Show me' },
+    { say: 'In the grid, left to right is time. Each beat is split into two squares, so one square is half a beat. Each row is a note: the higher the row, the higher the note.', shape: 'stairs', highlight: '#grid .note-grid', next: 'OK' },
     { say: 'Try it: pick any empty square in the grid to place a note.', shape: 'cube', highlight: '#grid .note-grid',
       wait: (t, d) => t === 'note' && d.result !== 'removed' && `You heard ${noteName(d.midi)}. Look at the coaster: the track moves to that height exactly when the note plays.` },
-    { say: 'Now place a note in the next column, in a higher row.', shape: 'stairs', highlight: () => focusKey ? `#grid .cell[data-c="${Math.round(focusKey.beat) + 1}"]` : '#grid .note-grid',
+    { say: 'Now place a note right after it, in a higher row.', shape: 'stairs', highlight: () => focusKey ? `#grid .cell[data-c="${Math.round((S.noteStartingAt(P.song, focusKey.beat)?.dur ?? 1) / 0.5 + focusKey.beat / 0.5)}"]` : '#grid .note-grid',
       wait: (t, d) => t === 'note' && d.result !== 'removed' && (d.prev && d.midi > d.prev ? 'A higher note makes the track climb. A lower one makes it dip.' : 'That works too. Higher than the note before means a climb, lower means a dip.') },
-    { say: 'Changed your mind? Pick a note that is already in the grid to take it away.', shape: 'cube', highlight: '#grid .note-bar',
-      wait: (t, d) => t === 'note' && d.result === 'removed' && 'Gone. Where there is no note, the track simply stays level.' },
-    freeStep('Your turn. Write a melody with at least 4 notes and 3 different heights. Press Finish station when it sounds right to you.'),
-  ],
-  length: () => [
-    { say: 'This is Long & Short. Every note can last a different amount of time. What changes: the length of each note\'s rail. The heights stay as they are.', shape: 'long', next: 'Tell me more' },
-    { say: 'The car always moves at the same speed here. So a long note becomes a long flat rail, and a short note becomes a short one.', shape: 'long', next: 'OK' },
-    { say: 'First, pick a note in the grid to select it.', shape: 'cube', highlight: '#grid .note-bar',
-      wait: t => t === 'select' && 'Selected. It has a yellow glow in the grid.' },
-    { say: 'Now press Very long.', shape: 'long', highlight: '[data-len="4"]',
+    { say: 'The buttons above the grid are note lengths, from an eighth note (half a beat) to a whole note (four beats). They change the selected note, and every note you place next. Press Half.', shape: 'long', highlight: '[data-len="2"]',
       wait: (t, d) => t === 'length' && d.dur >= 2 && 'See its rail stretch out? You hear the note for longer, and its flat stretch of track is longer too.' },
-    { say: 'Now press Short.', shape: 'short', highlight: '[data-len="0.5"]',
-      wait: (t, d) => t === 'length' && d.dur <= 0.5 && 'Short notes make quick little steps in the track.' },
-    { say: 'Last trick: Remove note (rest) leaves a gap of silence. The track stays level there and its middle stripe turns pale.', shape: 'cube', highlight: '#rm-note',
-      wait: t => t === 'remove' && 'That pale stretch is your rest: a moment of quiet in the song.' },
-    freeStep('Your turn. Mix short notes, long notes and rests until the rhythm feels good, then press Finish station.'),
+    { say: 'Now press Eighth, and fit two eighth notes into one beat: one in each half.', shape: 'short', highlight: '[data-len="0.5"]',
+      wait: t => (t === 'note' || t === 'length') && hasPair(P.song) && 'Two quick notes in one beat make two little steps in the track.' },
+    { say: 'Changed your mind? Pick the selected note again, or press Remove note, to take it away.', shape: 'cube', highlight: '#rm-note',
+      wait: (t, d) => (t === 'remove' || (t === 'note' && d.result === 'removed')) && 'Gone. Where there is no note you get a rest: the track stays level and its middle stripe turns pale.' },
+    freeStep('Your turn. Write a melody with at least 4 notes and 3 different heights, and mix short and long notes. Press Finish station when it sounds right to you.'),
   ],
   tempo: () => [
     { say: 'This is Fast & Slow. Tempo is how quickly the beats go by, counted in beats per minute.', shape: 'fast', next: 'OK' },
@@ -441,20 +432,28 @@ const GOALS = {
   dynamics: s => [['Make a soft bar', s.dyn.includes(1)], ['Make a loud bar', s.dyn.includes(3)], ['Make it grow: a bar louder than the one before', s.dyn.some((v, i) => i && v > s.dyn[i - 1])], ['Bonus: a rest longer than one beat (tunnel)', S.silentSpans(s).length > 0]],
   beat: s => [['Add at least 4 claps', s.claps.length >= 4], ['Clap on a strong beat (beat 1)', s.claps.some(b => b % 4 === 0)], ['Try the backbeat: beats 2 and 4', s.claps.some(b => b % 4 === 1) && s.claps.some(b => b % 4 === 3)]],
   chords: s => [['Give 4 bars a chord', s.chords.filter(Boolean).length >= 4], ['Use a bright chord', s.chords.some(c => CHORDS[c]?.mood === 'bright')], ['Use a gentle chord', s.chords.some(c => CHORDS[c]?.mood === 'gentle')]],
-  pitch: s => [['Place at least 4 notes', s.melody.length >= 4], ['Use at least 3 different notes', new Set(s.melody.map(n => n.midi)).size >= 3], ['Bonus: use all five of C, D, E, G and A', usesAllFive(s)]],
-  length: s => [['Make a short note (half a beat)', s.melody.some(n => n.dur <= 0.5)], ['Make a long note (two beats or more)', s.melody.some(n => n.dur >= 2)], ['Leave a rest', hasRest(s)]],
+  pitch: s => [['Place at least 4 notes', s.melody.length >= 4], ['Use at least 3 different notes', new Set(s.melody.map(n => n.midi)).size >= 3], ['Use an eighth note (half a beat)', s.melody.some(n => n.dur <= 0.5)], ['Use a half note or longer (two beats or more)', s.melody.some(n => n.dur >= 2)], ['Bonus: leave a rest', hasRest(s)], ['Bonus: use all five of C, D, E, G and A', usesAllFive(s)]],
   tempo: () => [['Try a slow tempo (80 or below)', [...triedTempos].some(t => t <= 80)], ['Try a fast tempo (130 or above)', [...triedTempos].some(t => t >= 130)]],
   voices: s => [['Turn on the bass', !!s.voices.bass], ['Add an accompaniment', !!s.voices.chords], ['Add a harmony line', !!s.voices.harmony]],
   timbre: () => [['Listen to at least two instruments', triedInstruments.size >= 2], ['Bonus: unlock the Harp or the Flute', has('second-song') || has('full-scale')]],
   platform: s => [['Name your song (optional)', !!s.title], ['Ride your coaster', !!P.stations.platform?.rode], ['Make a share link', P.achievements.includes('first-share')]],
 };
 const usesAllFive = s => [0, 2, 4, 7, 9].every(pc => s.melody.some(n => n.midi % 12 === pc));
+// Two eighth notes sharing one beat.
+const hasPair = s => s.melody.some(n => n.dur === 0.5 && n.start % 1 === 0 && s.melody.some(m => m.start === n.start + 0.5 && m.dur === 0.5));
 function hasRest(s) { if (!s.melody.length) return false; let t = 0; for (const n of s.melody) { if (n.start > t) return true; t = n.start + n.dur; } return t < S.totalBeats(s); }
 
-// Size beat columns so a whole 8-bar song fits the editing area (16 bars scroll). Never below 28px per beat.
+// Size the half-beat columns so a whole 8-bar song fits the editing area when there is room (16 bars scroll).
+// Never below 24px, the smallest comfortable target.
 function fitCol() {
   const avail = ($('station-body').clientWidth || innerWidth - 40) - 96;
-  return Math.max(28, Math.floor(avail / (Math.min(P.song.bars, 8) * 4)));
+  return Math.max(24, Math.floor(avail / (Math.min(P.song.bars, 8) * 8)));
+}
+let brushLen = 1; // the note length new notes get, chosen with the length buttons
+// A small drawing of each note value, so the length buttons look like real notes.
+function noteIcon(beats) {
+  const open = beats >= 2, stem = beats < 4, flag = beats === 0.5, dot = beats === 1.5 || beats === 3;
+  return `<svg class="note-icon" viewBox="0 0 26 30" width="20" height="24" aria-hidden="true" focusable="false"><ellipse cx="9" cy="23" rx="6.2" ry="4.4" transform="rotate(-22 9 23)" fill="${open ? 'none' : 'currentColor'}" stroke="currentColor" stroke-width="2.2"/>${stem ? '<path d="M14.6 21.5V3" stroke="currentColor" stroke-width="2.2"/>' : ''}${flag ? '<path d="M14.6 3c1 4 7 5 6 11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' : ''}${dot ? '<circle cx="21.5" cy="23" r="2.2" fill="currentColor"/>' : ''}</svg>`;
 }
 function openStation(id) {
   if (id === 'dynamics' && !P.seenDynamics) { P.seenDynamics = true; save(); }
@@ -481,47 +480,48 @@ $('st-tips').addEventListener('click', () => { dock.start(SCRIPTS[station]()); d
 function renderStation() {
   const body = $('station-body'), id = station, song = P.song;
   if (id === 'pitch') {
+    const sel = selectedNote, cur = sel ? sel.dur : brushLen;
     body.innerHTML = `<div class="toolbar" role="group" aria-label="Song length">
       <span class="small">Song length</span>
       <button class="btn ghost small-btn" data-bars="8" aria-pressed="${song.bars === 8}">8 bars</button>
       <button class="btn ghost small-btn" data-bars="16" aria-pressed="${song.bars === 16}">16 bars</button>
-      <button class="btn ghost small-btn" id="clear-mel">Clear all notes</button></div><div id="grid"></div>`;
+      <button class="btn ghost small-btn" id="clear-mel">Clear all notes</button></div>
+      <div class="toolbar len-bar" id="len-buttons" role="group" aria-label="Note length${sel ? ' of the selected note' : ' for new notes'}">${LENGTHS.map((l, i) => `<button class="btn ghost small-btn len-btn" data-len="${l.beats}" aria-pressed="${cur === l.beats}" aria-keyshortcuts="${i + 1}">${noteIcon(l.beats)}<span><b>${l.name}</b> ${l.detail}</span></button>`).join('')}
+      <button class="btn ghost small-btn" id="rm-note" ${sel ? '' : 'disabled'} aria-keyshortcuts="Delete">Remove note (rest)</button></div>
+      <p class="small" id="sel-info">${sel ? `Selected: ${noteName(sel.midi)} at ${beatLabel(sel.start)}, ${lengthWords(sel.dur)}. Pick a length to change it, or pick the note again to remove it.` : `Pick a square to place a note ${lengthWords(brushLen)} long. Pick a note to select it.`}</p>
+      <div id="grid"></div>`;
     body.querySelectorAll('[data-bars]').forEach(b => b.addEventListener('click', () => change(() => S.setBars(song, +b.dataset.bars), `Song is now ${b.dataset.bars} bars long.`)));
     $('clear-mel').addEventListener('click', () => change(() => { song.melody = []; }, 'All notes cleared. The track is flat.'));
-    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 1, colW: fitCol(), focusKey, onCell: ({ midi, beat }) => {
-      focusKey = { midi, beat };
-      let result;
-      change(() => { result = S.setPitchAt(song, beat, midi); }, null);
-      const i = song.melody.findIndex(n => n.start === beat);
-      const prev = i > 0 ? song.melody[i - 1].midi : null;
-      if (result !== 'removed') { engine.playNote(midi, 0.45); engine.seek(Math.max(0, beat - 1.5)); }
-      announce(result === 'removed' ? `Removed ${noteName(midi)} at ${beatLabel(beat)}.` : `${noteName(midi)} at ${beatLabel(beat)}. The track ${trendWord(song, beat)}.`);
-      if (usesAllFive(song)) award('all-five');
-      dock.emit('note', { result, midi, beat, prev });
-    } });
-    if (focusKey) g.focusCell(focusKey.midi, focusKey.beat);
-  }
-  if (id === 'length') {
-    const sel = selectedNote;
-    body.innerHTML = `<p class="small" id="sel-info">${sel ? `Selected: ${noteName(sel.midi)} at ${beatLabel(sel.start)}, ${lengthWords(sel.dur)}.` : 'Select a note in the grid to change its length.'}</p>
-      <div class="toolbar" id="len-buttons" role="group" aria-label="Note length">${LENGTHS.map((l, i) => `<button class="btn ghost small-btn" data-len="${l.beats}" ${sel ? '' : 'disabled'} aria-pressed="${sel ? sel.dur === l.beats : false}" aria-keyshortcuts="${i + 1}">${l.name}: ${l.detail}</button>`).join('')}
-      <button class="btn ghost small-btn" id="rm-note" ${sel ? '' : 'disabled'} aria-keyshortcuts="Delete">Remove note (rest)</button></div>
-      ${song.melody.length ? '' : '<p class="small">There are no notes yet. Click any square to add a short note, or go back to High &amp; Low.</p>'}
-      <div id="grid"></div>`;
     body.querySelectorAll('[data-len]').forEach(b => b.addEventListener('click', () => setLen(+b.dataset.len)));
     $('rm-note').addEventListener('click', removeSelected);
-    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 1, colW: fitCol(), selected: sel, focusKey, onCell: ({ midi, beat }) => {
+    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 0.5, colW: fitCol(), selected: sel, focusKey, onCell: ({ midi, beat }) => {
       focusKey = { midi, beat };
       const hit = S.noteAt(song, beat);
+      // The selected note, picked again: take it away.
+      if (hit && hit === selectedNote && hit.midi === midi) {
+        const gone = hit;
+        change(() => S.removeNote(song, gone), null); selectedNote = null; renderStation();
+        announce(`Removed ${noteName(midi)} at ${beatLabel(gone.start)}. That stretch is now a rest.`);
+        dock.emit('note', { result: 'removed', midi, beat }); return;
+      }
+      // Another note of this pitch: select it.
       if (hit && hit.midi === midi) {
         selectedNote = hit; engine.playNote(hit.midi, hit.dur * 60 / song.bpm); engine.seek(Math.max(0, hit.start - 1));
-        announce(`Selected ${noteName(hit.midi)}, ${lengthWords(hit.dur)}.`); renderStation(); dock.emit('select', {}); return;
+        announce(`Selected ${noteName(hit.midi)} at ${beatLabel(hit.start)}, ${lengthWords(hit.dur)}.`); renderStation(); dock.emit('select', {}); return;
       }
-      if (selectedNote && midi === selectedNote.midi && beat >= selectedNote.start + selectedNote.dur && !hit) return setLen(beat + 1 - selectedNote.start);
-      let added;
-      change(() => { S.setPitchAt(song, beat, midi, 0.5); added = S.noteStartingAt(song, beat); }, null);
-      selectedNote = added; engine.playNote(midi, 0.3); announce(`Added a short ${noteName(midi)} at ${beatLabel(beat)}. It is selected.`); renderStation();
-      dock.emit('select', {});
+      // An empty square, or a square under a note of another pitch: place a note there.
+      let result, placed;
+      change(() => {
+        if (hit && hit.start === beat) { hit.midi = midi; result = 'changed'; }
+        else result = S.setPitchAt(song, beat, midi, brushLen);
+        placed = S.noteStartingAt(song, beat);
+      }, null);
+      selectedNote = placed;
+      const i = song.melody.indexOf(placed), prev = i > 0 ? song.melody[i - 1].midi : null;
+      engine.playNote(midi, Math.min(placed.dur, 1) * 60 / song.bpm); engine.seek(Math.max(0, beat - 1.5)); renderStation();
+      announce(`${noteName(midi)} at ${beatLabel(beat)}, ${lengthWords(placed.dur)}. The track ${trendWord(song, beat)}. It is selected.`);
+      if (usesAllFive(song)) award('all-five');
+      dock.emit('note', { result, midi, beat, prev });
     } });
     if (focusKey) g.focusCell(focusKey.midi, focusKey.beat);
   }
@@ -733,7 +733,9 @@ function setBpm(v, commit) {
   updateGoals();
 }
 function setLen(beats) {
-  const n = selectedNote; if (!n) return;
+  brushLen = beats;
+  const n = selectedNote;
+  if (!n) { renderStation(); announce(`New notes will last ${lengthWords(beats)}.`); dock.emit('length', { dur: beats, brush: true }); return; }
   change(() => S.setLength(P.song, n, beats), null);
   engine.playNote(n.midi, n.dur * 60 / P.song.bpm); engine.seek(Math.max(0, n.start - 1));
   announce(`${noteName(n.midi)} now lasts ${lengthWords(n.dur)}.`);
@@ -745,9 +747,9 @@ function removeSelected() {
   selectedNote = null; renderStation(); dock.emit('remove');
 }
 document.addEventListener('keydown', e => {
-  if (screen !== 'station' || station !== 'length' || $('dlg').open || isField(e.target)) return;
-  const num = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 }[e.code];
-  if (num !== undefined && selectedNote) { e.preventDefault(); setLen(LENGTHS[num].beats); }
+  if (screen !== 'station' || station !== 'pitch' || $('dlg').open || isField(e.target)) return;
+  const num = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5 }[e.code];
+  if (num !== undefined) { e.preventDefault(); setLen(LENGTHS[num].beats); }
   if ((e.code === 'Delete' || e.code === 'Backspace') && selectedNote) { e.preventDefault(); removeSelected(); }
 });
 
@@ -869,7 +871,7 @@ function newCoaster() {
       undoStack = []; future = []; selectedNote = null;
       world.clearExit(); world.seated = false; world.walkS = spot(STATIONS[0]); world.walkTarget = null;
       save(); goHub();
-      toast(how === 'scratch' ? 'New coaster started. The track is flat: begin at High & Low.' : 'New coaster started. Change it at any station.');
+      toast(how === 'scratch' ? 'New coaster started. The track is flat: begin at Notes.' : 'New coaster started. Change it at any station.');
     } },
   ]);
   // Picking a coaster in the list also chooses that starting point.
@@ -1003,7 +1005,6 @@ function leaveShare() {
 const BADGE_ICON = {
   'first-ticket': '<rect x="10" y="18" width="44" height="28" rx="5" fill="#FFD23A" stroke="#1B1540" stroke-width="3"/><path d="M20 28h24M20 36h16" stroke="#1B1540" stroke-width="3"/>',
   'station-pitch': '<rect x="8" y="38" width="14" height="16" fill="#E4505D" stroke="#1B1540" stroke-width="3"/><rect x="25" y="26" width="14" height="28" fill="#E4505D" stroke="#1B1540" stroke-width="3"/><rect x="42" y="12" width="14" height="42" fill="#E4505D" stroke="#1B1540" stroke-width="3"/>',
-  'station-length': '<rect x="6" y="18" width="52" height="12" rx="4" fill="#F08A2C" stroke="#1B1540" stroke-width="3"/><rect x="6" y="36" width="18" height="12" rx="4" fill="#F08A2C" stroke="#1B1540" stroke-width="3"/>',
   'station-tempo': '<path d="M20 54L28 10h8l8 44z" fill="#4B78DB" stroke="#1B1540" stroke-width="3"/><path d="M32 42l12-20" stroke="#1B1540" stroke-width="3"/>',
   'station-dynamics': '<rect x="8" y="40" width="10" height="14" fill="#B05CC8" stroke="#1B1540" stroke-width="3"/><rect x="27" y="28" width="10" height="26" fill="#B05CC8" stroke="#1B1540" stroke-width="3"/><rect x="46" y="12" width="10" height="42" fill="#B05CC8" stroke="#1B1540" stroke-width="3"/>',
   'station-beat': [0, 1, 2, 3].map(i => `<rect x="${6 + i * 14}" y="${i % 2 ? 30 : 18}" width="10" height="${i % 2 ? 20 : 32}" fill="${i % 2 ? '#FFFDF6' : '#FFD23A'}" stroke="#1B1540" stroke-width="3"/>`).join(''),
@@ -1040,7 +1041,9 @@ function openMenu() {
     <h3>Settings</h3>
     <label class="switch"><input type="checkbox" id="set-rm" ${P.settings.reducedMotion ? 'checked' : ''}> Reduce motion (rides use the side view)</label>
     <label class="switch"><input type="checkbox" id="set-mute" ${P.settings.muted ? 'checked' : ''}> Mute sound</label>
-    <label class="switch"><input type="checkbox" id="set-music" ${P.settings.music !== false ? 'checked' : ''}> Park music (plays in the park, stops while your song plays)</label>
+    <div class="level-row"><label class="field" for="set-music-vol">Park music volume</label><input id="set-music-vol" type="range" min="0" max="100" step="5" value="${parkLevel('musicVol')}" aria-valuetext="${parkLevel('musicVol')} percent"><output id="set-music-out" for="set-music-vol">${parkLevel('musicVol')}%</output></div>
+    <div class="level-row"><label class="field" for="set-crowd-vol">Crowd sounds volume (screams and cheers from the rides)</label><input id="set-crowd-vol" type="range" min="0" max="100" step="5" value="${parkLevel('crowdVol')}" aria-valuetext="${parkLevel('crowdVol')} percent"><output id="set-crowd-out" for="set-crowd-vol">${parkLevel('crowdVol')}%</output></div>
+    <p class="small">Park sounds play in the park and stop while your own song plays. Set a slider to 0 to turn it off.</p>
     <fieldset class="inline-choice"><legend>Where your coaster runs</legend>${Object.entries(ENVIRONMENTS).map(([id, e]) => `<label class="mini-choice"><input type="radio" name="menu-env" value="${id}" ${P.song.env === id ? 'checked' : ''} ${envLocked(e) ? 'disabled' : ''}><span>${esc(e.label)}${envLocked(e) ? ' (locked: save three coasters)' : ''}</span></label>`).join('')}</fieldset>
     <h3>My coasters</h3><div class="row"><button class="btn primary small-btn" id="menu-new">Start a new coaster</button>${existingShare() ? `<button class="btn ghost small-btn" data-copy="${esc(existingShare())}">Copy link to the coaster you're building</button>` : ''}</div>${mine}
     <h3>Save code</h3><p class="small">Your progress is saved in this browser. Copy this code to keep a backup or move to another device.</p>
@@ -1051,7 +1054,10 @@ function openMenu() {
   [{ label: 'Close', primary: true }]);
   $('set-rm').addEventListener('change', e => { P.settings.reducedMotion = e.target.checked; world.reducedMotion = e.target.checked; document.body.classList.toggle('reduced-motion', e.target.checked); if (e.target.checked && world.mode === 'ride') { world.mode = 'side'; syncViewBtn(); } save(); });
   $('set-mute').addEventListener('change', e => { P.settings.muted = e.target.checked; engine.setMuted(e.target.checked); syncSoundBtn(); save(); });
-  $('set-music').addEventListener('change', e => { P.settings.music = e.target.checked; save(); syncMusic(); });
+  for (const [id, key] of [['set-music', 'musicVol'], ['set-crowd', 'crowdVol']]) {
+    $(id + '-vol').addEventListener('input', e => { const v = +e.target.value; P.settings[key] = v; $(id + '-out').textContent = v + '%'; e.target.setAttribute('aria-valuetext', v + ' percent'); syncMusic(); });
+    $(id + '-vol').addEventListener('change', () => save());
+  }
   d.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy)));
   d.querySelectorAll('input[name=menu-env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); if (station) engine.setSong(P.song); toast(`Your coaster now runs in: ${ENVIRONMENTS[r.value].label}.`); }));
   $('menu-new').addEventListener('click', () => newCoaster());
@@ -1075,8 +1081,10 @@ $('btn-wardrobe').addEventListener('click', openWardrobe);
 function openWardrobe() {
   P.look = { ...defaultLook(), ...P.look }; P.guide = { ...defaultGuide(), ...(P.guide || {}) };
   const gr = (name, legend, list, cur, fmt) => radios(name, legend, list, cur, fmt).replace(/name="(\w+)"/g, 'name="w-$1"');
-  const d = dialog('Wardrobe', `
-    <canvas id="wd-preview" class="wardrobe-preview" width="520" height="260" role="img" aria-label="Your rider and your guide, as they look now"></canvas>
+  const d = dialog('Wardrobe', `<div class="wardrobe">
+    <div class="wd-stage"><canvas id="wd-preview" class="wardrobe-preview" role="img" aria-label="Your rider and your guide, as they look now"></canvas>
+      <p class="small" id="wd-caption" aria-hidden="true">Changes show here right away.</p></div>
+    <div class="wd-options">
     <h3>Your rider</h3>
     ${gr('top', 'Outfit', AVATAR_OPTIONS.top, P.look.top)}
     ${gr('shirt', 'Outfit colour', AVATAR_OPTIONS.shirt, P.look.shirt, sw)}
@@ -1091,20 +1099,24 @@ function openWardrobe() {
     <input id="g-name" class="text-input" maxlength="16" value="${esc(P.guide.name || '')}" placeholder="Your guide">
     ${radios('g-color', 'Colour', GUIDE_OPTIONS.color, P.guide.color, sw)}
     ${radios('g-eyes', 'Eyes', GUIDE_OPTIONS.eyes, P.guide.eyes)}
-    ${radios('g-topper', 'On top', GUIDE_OPTIONS.topper, P.guide.topper)}`, [{ label: 'Done', primary: true }]);
+    ${radios('g-topper', 'On top', GUIDE_OPTIONS.topper, P.guide.topper)}</div></div>`, [{ label: 'Done', primary: true }]);
+  d.classList.add('wide');
   const pv = wardrobePreview($('wd-preview'));
   d.querySelectorAll('input[name^="w-"]').forEach(r => r.addEventListener('change', () => { P.look[r.name.slice(2)] = r.value; world.setLook(P.look); pv.refresh(); save(); }));
   d.querySelectorAll('input[name^="g-"]').forEach(r => r.addEventListener('change', () => { P.guide[r.name.slice(2)] = r.value; world.setGuide(P.guide); pv.refresh(); save(); }));
   $('g-name').addEventListener('input', e => { P.guide.name = store.cleanText(e.target.value, 16); save(); });
-  d.addEventListener('close', () => pv.dispose(), { once: true });
+  d.addEventListener('close', () => { pv.dispose(); d.classList.remove('wide'); }, { once: true });
 }
 // A small turntable of your rider and your guide inside the Wardrobe.
 function wardrobePreview(canvas) {
   const THREE = world.THREE, r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  r.setPixelRatio(Math.min(2, devicePixelRatio)); r.setSize(canvas.clientWidth || 520, canvas.clientHeight || 260, false);
+  const w = canvas.clientWidth || 400, h = canvas.clientHeight || 420;
+  r.setPixelRatio(Math.min(2, devicePixelRatio)); r.setSize(w, h, false);
   const scene = new THREE.Scene(); scene.add(new THREE.HemisphereLight(0xffffff, 0x8c7fc0, 1.7));
   const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 5, 6); scene.add(sun);
-  const cam = new THREE.PerspectiveCamera(30, 2, 0.1, 50); cam.position.set(0, 1.4, 6.2); cam.lookAt(0, 0.9, 0);
+  // Fit both characters whatever the canvas shape: tall on wide screens, short and wide on phones.
+  const aspect = w / h, cam = new THREE.PerspectiveCamera(30, aspect, 0.1, 50), dist = Math.max(4.6, 1.75 / (Math.tan(Math.PI / 12) * aspect)); // both characters fit across, with a margin
+  cam.position.set(0, 1.6, dist); cam.lookAt(0, 1.2, 0);
   let rider, guide, raf, t = 0;
   const refresh = () => {
     if (rider) scene.remove(rider); if (guide) scene.remove(guide);
@@ -1201,4 +1213,4 @@ window.__tuneland = { world, engine, openStation, get profile() { return P; } };
 
 // Refit the note grid when the window changes size.
 let refitTimer;
-addEventListener('resize', () => { clearTimeout(refitTimer); refitTimer = setTimeout(() => { if (screen === 'station' && (station === 'pitch' || station === 'length')) renderStation(); }, 200); });
+addEventListener('resize', () => { clearTimeout(refitTimer); refitTimer = setTimeout(() => { if (screen === 'station' && station === 'pitch') renderStation(); }, 200); });
