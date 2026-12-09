@@ -69,7 +69,12 @@ function award(id) {
   toast(`Badge earned: ${a.name}${a.reward !== 'Badge' ? '. Unlocked: ' + a.reward : ''}`); syncBadgeCount();
 }
 function syncBadgeCount() { $('badge-count').textContent = `Badges ${P.achievements.length}/${store.ACHIEVEMENTS.length}`; }
-function save() { P.updatedAt = Date.now(); store.save(P); cloud.queueProfile(P); }
+function save() { syncSlot(); P.updatedAt = Date.now(); store.save(P); cloud.queueProfile(P); }
+// A coaster taken from My coasters stays linked to its saved copy, so every change is kept there too.
+function syncSlot() {
+  const id = P?.song?.saved; if (!id || !P.coasters) return;
+  const i = P.coasters.findIndex(c => c.saved === id); if (i >= 0) P.coasters[i] = S.cloneSong(P.song);
+}
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const riderName = () => store.displayName(P);
@@ -81,7 +86,48 @@ function describeSong(song) {
   return `Your coaster has ${song.melody.length} notes. It climbs as high as ${noteName(hi)} and dips to ${noteName(lo)}, with ${longs} long flat stretches. At ${song.bpm} beats per minute the ride lasts ${Math.round(S.durationSeconds(song))} seconds.`;
 }
 // Tunnels belong to Loud & Soft: they stay hidden until you have been to that station (shared rides always show them).
-function refreshWorldSong(song = P.song, share = false) { world.showTunnels = share || !!P.seenDynamics || station === 'dynamics'; world.setSong(song); $('scene-desc').textContent = describeSong(song); }
+function refreshWorldSong(song = P.song, share = false) { world.showTunnels = share || !!P.seenDynamics || station === 'dynamics'; world.setSong(song); refreshGallery(); $('scene-desc').textContent = describeSong(song); }
+// My coasters stand in lanes behind the one you are building (that one is on the main track, so it is left out).
+let gallery = [];
+function refreshGallery() {
+  gallery = (P.coasters || []).map((c, idx) => ({ idx, c })).filter(({ c }) => !(P.song.saved && c.saved === P.song.saved))
+    .map(({ idx, c }) => ({ idx, key: (c.saved || idx) + ':' + S.encodeSong(c) + ':' + c.env, title: c.title || 'Untitled', song: S.clampSong(S.cloneSong(c)) }));
+  world.setGallery(gallery);
+}
+function nearestLane() {
+  let best = null; (world.galleryS || []).forEach((s, i) => { const d = Math.abs(world.walkS - s); if (d < 3 && (!best || d < best.d)) best = { i, d }; });
+  return best ? best.i : null;
+}
+function laneTalk(i) {
+  const g = gallery[i]; if (!g) return;
+  const c = g.song, where = ENVIRONMENTS[c.env]?.label || 'Meadow';
+  hubTalk.start([{ say: `This is “${g.title}”, one of My coasters. It runs ${where === 'On the water' ? 'on the water' : 'in the ' + where.toLowerCase()}: ${c.bars} bars, ${c.melody.length} notes, ${c.bpm} BPM.`, shape: 'ticket',
+    actions: [{ label: 'Edit this coaster', primary: true, run: () => editSaved(g.idx) }, { label: 'Next stop', run: () => walkBy(1) }] }]);
+  announce(`You are at “${g.title}”, one of My coasters. Press E or Enter to edit it.`);
+}
+// Bring a saved coaster onto the main track to edit it. The coaster you were building takes its place in a lane.
+function editSaved(idx) {
+  const target = P.coasters[idx]; if (!target) return;
+  const cur = P.song, unsaved = cur.melody.length > 0 && !isSaved(cur), full = P.coasters.length >= 10;
+  const dropped = unsaved && full ? [...P.coasters].reverse().find(c => c !== target) : null;
+  dialog(`Edit “${target.title || 'Untitled'}”?`, `<p>It moves onto the main track, and every station works on it. Your changes are kept in My coasters as you go.</p>
+    ${unsaved ? `<p>“${esc(cur.title || 'Untitled')}”, the coaster on the main track now, is not in My coasters yet. It will be saved there and get its own lane.${dropped ? ` My coasters is full, so the oldest one, “${esc(dropped.title || 'Untitled')}”, will be removed.` : ''}</p>` : '<p>The coaster on the main track now goes back to its lane.</p>'}`, [
+    { label: 'Cancel' },
+    { label: 'Edit this coaster', primary: true, run: () => {
+      if (unsaved) {
+        const copy = S.cloneSong(cur); copy.saved = new Date().toISOString();
+        P.coasters.unshift(copy); if (dropped) P.coasters.splice(P.coasters.indexOf(dropped), 1);
+        P.savedCount = (P.savedCount || 0) + 1; if (P.savedCount >= 2) award('second-song'); if (P.savedCount >= 3) award('night-owl');
+      }
+      P.song = S.clampSong(S.cloneSong(target)); P.song.saved = target.saved; P.env = P.song.env;
+      undoStack = []; future = []; selectedNote = null; world.clearExit(); world.seated = false; world.walkTarget = null;
+      save(); goHub();
+      const first = STATIONS[0];
+      hubTalk.start([{ say: `“${target.title || 'Untitled'}” is on the main track now. Every station works on it.`, shape: 'happy', actions: [{ label: `Fly to ${first.name}`, primary: true, run: () => flyTo(spot(first), first) }, { label: 'Stay here' }] }]);
+      announce(`“${target.title || 'Untitled'}” is on the main track now.`);
+    } },
+  ]);
+}
 
 function dialog(title, html, actions) {
   const d = $('dlg'); $('dlg-title').textContent = title; $('dlg-body').innerHTML = html;
@@ -207,8 +253,9 @@ function nearestStation() {
 }
 const nextStation = () => STATIONS.find(s => !isDone(s.id) && isOpen(s)) || STATIONS.at(-1);
 function hubTick(force) {
-  const st = world.walkTarget === null ? nearestStation() : null;
-  if (st === lastNear && !force) return; lastNear = st;
+  const st = world.walkTarget === null ? nearestStation() : null, ln = world.walkTarget === null && !st ? nearestLane() : null;
+  const nearKey = st || (ln !== null ? 'lane' + ln : null);
+  if (nearKey === lastNear && !force) return; lastNear = nearKey;
   if (world.walkTarget !== null && !force) return;
   if (!P.welcomed) {
     P.welcomed = true; save();
@@ -218,6 +265,7 @@ function hubTick(force) {
       { say: `Let's start at ${nextStation().name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(spot(nextStation())) }] },
     ]);
   }
+  if (ln !== null && P.welcomed) return laneTalk(ln);
   if (st && isOpen(st) && st.id === 'platform') {
     hubTalk.start([{ say: hubLine(st), shape: 'ticket', actions: [{ label: 'Board the coaster', primary: true, run: boardCoaster }] }]);
     announce('You are at the platform. Press E or Enter to board your coaster.');
@@ -246,7 +294,8 @@ function hubLine(st) {
   }[st.id];
 }
 // You can walk as far as the furthest station that is open.
-const maxWalk = () => Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
+// With saved coasters, the walkway past the platform leads along their lanes.
+const maxWalk = () => gallery.length && isOpen(STATIONS.at(-1)) ? world.pathLen : Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
 function walkTo(s) { if (world.flight) return; world.walkTarget = Math.min(s, maxWalk()); hubTalk.start([{ say: 'Off we go!' }]); }
 // The route map is a shortcut: hold on to the guide and it flies you straight to that stop.
 function flyTo(s, st) {
@@ -257,7 +306,7 @@ function flyTo(s, st) {
   world.fly(s, () => { lastNear = undefined; hubTick(true); });
 }
 function walkBy(dir) {
-  const ss = STATIONS.map(spot), cur = world.walkTarget ?? world.walkS;
+  const ss = [...STATIONS.map(spot), ...(world.galleryS || [])].sort((a, b) => a - b), cur = world.walkTarget ?? world.walkS;
   const target = dir > 0 ? ss.find(s => s > cur + 0.5) : [...ss].reverse().find(s => s < cur - 0.5);
   if (target !== undefined) walkTo(target);
 }
@@ -308,13 +357,15 @@ document.addEventListener('keydown', e => {
   if (WALK_KEYS[e.code]) { if (!held.has(e.code)) freshPress = true; held.add(e.code); e.preventDefault(); return; }
   const onButton = e.target.closest('button, a');
   if (e.code === 'KeyE' || ((e.code === 'Enter' || e.code === 'NumpadEnter') && !onButton)) {
-    const st = nearestStation(); if (st && isOpen(st)) { e.preventDefault(); enterStop(st); }
+    const st = nearestStation(); if (st && isOpen(st)) { e.preventDefault(); enterStop(st); return; }
+    const ln = nearestLane(); if (ln !== null && gallery[ln]) { e.preventDefault(); editSaved(gallery[ln].idx); }
   }
 });
 document.addEventListener('keyup', e => {
   if (!held.delete(e.code) || screen !== 'hub' || held.size) return;
   const near = STATIONS.find(st => Math.abs(spot(st) - world.walkS) < 5 && isOpen(st));
   if (near) world.walkTarget = spot(near);
+  else { const ls = (world.galleryS || []).find(s => Math.abs(s - world.walkS) < 5); if (ls !== undefined) world.walkTarget = ls; }
 });
 
 function renderNav() {
@@ -837,7 +888,8 @@ async function makeShare(target = $('share-box')) {
   award('first-share'); updateGoals(); dock.emit('share');
 }
 function keepCoaster() {
-  const copy = S.cloneSong(P.song); copy.saved = new Date().toISOString();
+  if (P.song.saved && P.coasters.some(c => c.saved === P.song.saved)) { save(); return toast(`“${P.song.title || 'Untitled'}” is in My coasters, and your changes are kept there.`); }
+  const copy = S.cloneSong(P.song); copy.saved = new Date().toISOString(); P.song.saved = copy.saved;
   P.coasters = [copy, ...P.coasters].slice(0, 10); save();
   toast(`Saved “${copy.title || 'Untitled'}” to My coasters (${P.coasters.length} of 10).`);
   P.savedCount = (P.savedCount || 0) + 1; save();

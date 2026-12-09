@@ -49,6 +49,7 @@ Environments: meadow, water and starry night. The music rules are the same every
 
 - **Wardrobe**: change your rider's clothes any time and dress up the guide (colour, eyes, something on top, a name).
 - **Explore**: drag to look around the park, scroll or pinch to zoom, Shift-drag to slide; the view buttons do the same.
+- **My coasters in the park**: every saved coaster stands in its own lane behind yours, in the environment it was built for. The ground blends between places (with a sandy shore where water meets land) and the sky follows the lane you stand beside. Walk the path past the platform to visit them and pick Edit this coaster; changes are kept in My coasters as you go.
 - **Park sounds**: an upbeat original loop in the park, with now and then the screams and cheers of other riders (synthesised). It stops while your own song plays. Music and crowd volume each have a slider in the menu.
 - **Share links**: a coaster you have shared keeps its link, so you can copy it again from the Platform, the ride summary or My coasters.
 

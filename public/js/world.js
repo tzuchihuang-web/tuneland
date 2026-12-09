@@ -16,6 +16,11 @@ export const PARK = {
   path: [[72, 60], [60, 56], [46, 56], [32, 57], [19, 53], [13, 46], [20, 41], [33, 40.5], [46, 40], [60, 37], [64, 31.5], [53, 28], [41, 27.5], [28, 28], [16, 26], [6, 23], [-6, 20], [-7, 11.5], [-4.5, 6]],
   spots: [[60, 56], [13, 46], [33, 40.5], [60, 37], [53, 28], [28, 28], [9, 24], [-4.5, 6]],
 };
+// My coasters: every saved coaster stands in its own lane behind yours, each in the place it was built for.
+// A walkway carries on past the boarding platform and runs along the start of every lane.
+export const LANE = { first: -34, gap: 30, half: 15, walkX: -13.5 };
+export const laneZ = i => LANE.first - LANE.gap * i;
+const galleryPath = n => n ? [[-9.5, 7.2], [-13.5, 3], [-13.5, -8], ...Array.from({ length: n }, (_, i) => [LANE.walkX, laneZ(i) + 5]), [LANE.walkX, laneZ(n - 1) - 4]] : [];
 // What each environment looks like. The music rules are the same everywhere.
 const ENV_LOOK = {
   meadow: { floor: [0x8fd16f, 0x7fc767, 0x9bd879], hill: [0x6fb65f, 0x5a9f55], path: PALETTE.path, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
@@ -66,24 +71,15 @@ export class World {
     // Soft low-poly ground: flat where the park and the coaster are, rolling hills beyond.
     const geo = new THREE.PlaneGeometry(1600, 1400, 120, 105); geo.rotateX(-Math.PI / 2); geo.translate(120, 0, 20);
     const pos = geo.attributes.position, jit = seeded(3);
-    this.terrainH = []; this.terrainN = [];
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i);
-      const out = Math.max(0, (Math.abs(z - 25) - 60) / 60) + Math.max(0, (x - 340) / 60) + Math.max(0, (-60 - x) / 60);
-      const k = Math.min(1, out), h = (Math.sin(x * 0.03) * Math.cos(z * 0.035) * 7 + Math.sin(x * 0.07 + z * 0.05) * 3 + 6) * k * k;
-      this.terrainH.push(Math.max(0, h) + (k > 0 ? (jit() - 0.5) * 0.6 * k : 0)); this.terrainN.push(jit());
-    }
+    this.terrainJ = []; this.terrainN = [];
+    for (let i = 0; i < pos.count; i++) { this.terrainJ.push(jit()); this.terrainN.push(jit()); }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3));
     this.terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
     this.terrain.receiveShadow = true; this.scene.add(this.terrain);
-    // Wave crests, only shown on the water.
+    this.lanes = []; this.shapeTerrain();
+    // Wave crests, only on the water (built in paintGround).
     this.waves = new THREE.Group(); this.scene.add(this.waves);
-    const crest = smat(0xf2f7ff), crestGeo = new THREE.IcosahedronGeometry(0.6, 0);
-    for (let k = 0; k < 260; k++) {
-      const m = new THREE.Mesh(crestGeo, crest); const x = -90 + (k * 37) % 260, z = ((k * 53) % 220) - 110;
-      if (Math.abs(z) < 4) continue;
-      m.scale.set(1.6, 0.15, 0.5); m.position.set(x, 0.02, z); m.rotation.y = k; this.waves.add(m);
-    }
+    this.crest = smat(0xf2f7ff); this.crestGeo = new THREE.IcosahedronGeometry(0.6, 0);
     this.scenery();
     // Starry night: a dome of small stars far away (not affected by fog).
     const sp = [];
@@ -93,7 +89,7 @@ export class World {
       sp.push(Math.cos(a) * Math.cos(el) * r + 35, Math.sin(el) * r, Math.sin(a) * Math.cos(el) * r);
     }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
-    this.starField = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfff6d8, size: 2.2, sizeAttenuation: false, fog: false }));
+    this.starField = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xfff6d8, size: 2.2, sizeAttenuation: false, fog: false, transparent: true, depthWrite: false }));
     this.scene.add(this.starField);
     // The Milky Way: a dense, pale band of stars across the sky. Its brightness follows Loud & Soft.
     const mw = [], mc = [];
@@ -144,34 +140,87 @@ export class World {
     }
   }
 
+  // Ground heights: flat where the park, your coaster and the lanes of My coasters are, rolling hills beyond.
+  shapeTerrain() {
+    const pos = this.terrain.geometry.attributes.position, flatMin = this.lanes.length ? laneZ(this.lanes.length - 1) - 25 : -35;
+    this.terrainH = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      const out = Math.max(0, (z - 85) / 60) + Math.max(0, (flatMin - z) / 60) + Math.max(0, (x - 340) / 60) + Math.max(0, (-60 - x) / 60);
+      const k = Math.min(1, out), h = (Math.sin(x * 0.03) * Math.cos(z * 0.035) * 7 + Math.sin(x * 0.07 + z * 0.05) * 3 + 6) * k * k;
+      this.terrainH.push(Math.max(0, h) + (k > 0 ? (this.terrainJ[i] - 0.5) * 0.6 * k : 0));
+    }
+  }
+  // Which environment the ground belongs to at depth z: your coaster's, or the lane's of a saved coaster.
+  envAtZ(z) {
+    if (z >= LANE.first + LANE.half || !this.lanes.length) return this.env;
+    const i = Math.floor((LANE.first + LANE.half - z) / LANE.gap);
+    return this.lanes[i]?.env || this.env;
+  }
+
   // Meadow, water or starry night: the environment decides which things show the music, never what they show.
   applyEnv(env) {
-    if (this.env === env) return; this.env = env;
-    const look = ENV_LOOK[env] || ENV_LOOK.meadow;
-    { // Repaint (and, on water, flatten) the ground.
-      const pos = this.terrain.geometry.attributes.position, col = this.terrain.geometry.attributes.color, c = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const h = look.flat ? 0 : this.terrainH[i], n = this.terrainN[i];
-        pos.setY(i, h);
-        c.setHex(h > 3 ? look.hill[n > 0.5 ? 0 : 1] : look.floor[Math.floor(n * look.floor.length)]); col.setXYZ(i, c.r, c.g, c.b);
+    if (this.env === env) return;
+    const first = !this.env; this.env = env;
+    this.paintGround();
+    if (first) this.blendSky(ENV_LOOK[env] || ENV_LOOK.meadow, 1);
+  }
+  // Paint the ground region by region. Where two places meet the colours blend over a few metres,
+  // and where water meets land there is a strip of sand, so the places join up naturally.
+  paintGround() {
+    const pos = this.terrain.geometry.attributes.position, col = this.terrain.geometry.attributes.color, c = new THREE.Color(), mix = new THREE.Color();
+    const OFF = [-7, -3.5, 0, 3.5, 7], sand = new THREE.Color(0xf2dcaa);
+    for (let i = 0; i < pos.count; i++) {
+      const z = pos.getZ(i), n = this.terrainN[i], look = ENV_LOOK[this.envAtZ(z)] || ENV_LOOK.meadow;
+      const h = look.flat ? 0 : this.terrainH[i];
+      pos.setY(i, h);
+      mix.setRGB(0, 0, 0); let water = 0;
+      for (const o of OFF) {
+        const lk = ENV_LOOK[this.envAtZ(z + o)] || ENV_LOOK.meadow; if (lk.flat) water++;
+        c.setHex(h > 3 ? lk.hill[n > 0.5 ? 0 : 1] : lk.floor[Math.floor(n * lk.floor.length)]); mix.r += c.r / OFF.length; mix.g += c.g / OFF.length; mix.b += c.b / OFF.length;
       }
-      pos.needsUpdate = true; col.needsUpdate = true; this.terrain.geometry.computeVertexNormals();
+      if (water && water < OFF.length) mix.lerp(sand, look.flat ? 0.75 : 0.45); // the shore
+      col.setXYZ(i, mix.r, mix.g, mix.b);
     }
-    this.waves.visible = env === 'water'; this.mountains.visible = env !== 'water'; this.islands.visible = env === 'water';
-    this.starField.visible = env === 'stars'; this.milkyWay.visible = env === 'stars';
-    if (this.pathMesh) this.pathMesh.material.color.set(look.path);
-    this.scene.fog.color.set(look.fog);
-    this.baseHaze = new THREE.Color(look.haze); this.haze.copy(this.baseHaze);
-    this.sky.paint(this.haze, look.top, look.low);
-    this.envLight = look.light;
+    pos.needsUpdate = true; col.needsUpdate = true; this.terrain.geometry.computeVertexNormals();
+    // Wave crests wherever there is water, clear of every track.
+    this.scene.remove(this.waves); this.waves = new THREE.Group(); this.scene.add(this.waves);
+    const zMin = this.lanes.length ? laneZ(this.lanes.length - 1) - 30 : -110, span = Math.round(110 - zMin), xSpan = this.lanes.length ? 320 : 260;
+    const count = Math.round(260 * span / 220 * xSpan / 260);
+    for (let k = 0; k < count; k++) {
+      const x = -90 + (k * 37) % xSpan, z = 110 - ((k * 53) % span);
+      if (Math.abs(z) < 4 || this.lanes.some((l, i) => Math.abs(z - laneZ(i)) < 4) || !(ENV_LOOK[this.envAtZ(z)] || {}).flat) continue;
+      const m = new THREE.Mesh(this.crestGeo, this.crest); m.scale.set(1.6, 0.15, 0.5); m.position.set(x, 0.02, z); m.rotation.y = k; this.waves.add(m);
+    }
+    const envs = [this.env, ...this.lanes.map(l => l.env)];
+    this.mountains.visible = envs.some(e => e !== 'water'); this.islands.visible = envs.includes('water');
+    if (this.pathMesh) this.pathMesh.material.color.set((ENV_LOOK[this.env] || ENV_LOOK.meadow).path);
+  }
+  // Sky, fog and daylight ease toward the place you are looking at, so walking from a meadow lane into a
+  // starry one brings the night in gently. k = 1 jumps straight there.
+  blendSky(look, k) {
+    const night = look === ENV_LOOK.stars ? 1 : 0;
+    if (!this.skyNow) this.skyNow = { fog: new THREE.Color(look.fog), haze: new THREE.Color(look.haze), top: new THREE.Color(look.top), low: new THREE.Color(look.low), light: look.light, stars: night };
+    const sn = this.skyNow, key = () => sn.top.getHex() + ':' + sn.low.getHex() + ':' + sn.haze.getHex(), before = key(), tmp = new THREE.Color();
+    sn.fog.lerp(tmp.setHex(look.fog), k); sn.haze.lerp(tmp.setHex(look.haze), k); sn.top.lerp(tmp.setHex(look.top), k); sn.low.lerp(tmp.setHex(look.low), k);
+    sn.light += (look.light - sn.light) * k; sn.stars += (night - sn.stars) * k;
+    this.scene.fog.color.copy(sn.fog); this.envLight = sn.light;
+    this.baseHaze = sn.haze.clone();
+    if (k >= 1) this.haze.copy(this.baseHaze);
+    if (k >= 1 || before !== key()) this.sky.paint(this.haze, sn.top.getHex(), sn.low.getHex());
+    this.starField.visible = sn.stars > 0.02; this.starField.material.opacity = sn.stars;
+    this.milkyWay.visible = sn.stars > 0.02; this.skyStars = sn.stars;
   }
 
   buildPark() {
-    const pts = PARK.path.map(([x, z]) => new THREE.Vector3(x, 0.06, z));
+    if (this.parkBits) { this.park.remove(this.parkBits); this.scene.remove(this.landmarks); }
+    const bits = new THREE.Group(); this.parkBits = bits; this.park.add(bits);
+    const pts = [...PARK.path, ...galleryPath(this.lanes.length)].map(([x, z]) => new THREE.Vector3(x, 0.06, z));
     this.curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
     this.pathLen = this.curve.getLength();
     this.pathPts = this.curve.getSpacedPoints(700);
     this.spotS = PARK.spots.map(([x, z]) => this.nearestS(x, z));
+    this.galleryS = this.lanes.map((_, i) => this.nearestS(LANE.walkX, laneZ(i) + 5));
     // Path surface: a ribbon that follows the curve.
     const W = 1.7, pos = [], idx = [];
     this.pathPts.forEach((p, i) => {
@@ -180,33 +229,33 @@ export class World {
       if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     });
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
-    const ribbon = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: PALETTE.path, side: THREE.DoubleSide, roughness: 1 })); ribbon.receiveShadow = true;
-    this.park.add(ribbon); this.pathMesh = ribbon;
+    const ribbon = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: (ENV_LOOK[this.env] || {}).path || PALETTE.path, side: THREE.DoubleSide, roughness: 1 })); ribbon.receiveShadow = true;
+    bits.add(ribbon); this.pathMesh = ribbon;
     // Queue rails on both edges, and lamp posts, like a theme-park line.
     for (const [side, color] of [[1, 0x9be3a0], [-1, 0x7ab8ff]]) {
       const edge = this.pathPts.map((p, i) => { const n = this.normalAt(i / 700 * this.pathLen); return new THREE.Vector3(p.x + n.x * W * side, 0.75, p.z + n.z * W * side); });
       const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 500, 0.1, 6, false), lambert(color));
-      tube.castShadow = true; this.park.add(tube);
+      tube.castShadow = true; bits.add(tube);
     }
     const postMat = lambert(0x3d3a6b), bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffc21a, emissiveIntensity: 0.35, roughness: 0.5 });
     const postGeo = new THREE.CylinderGeometry(0.06, 0.08, 0.9, 6), bulbGeo = new THREE.IcosahedronGeometry(0.16, 1);
     for (let s = 1; s < this.pathLen - 4; s += 4) {
-      if (this.spotS.some(v => Math.abs(v - s) < 3.5)) continue;
+      if ([...this.spotS, ...this.galleryS].some(v => Math.abs(v - s) < 3.5)) continue;
       const p = this.curve.getPointAt(s / this.pathLen), n = this.normalAt(s);
       for (const side of [1, -1]) {
         const post = new THREE.Mesh(postGeo, postMat); post.position.set(p.x + n.x * W * side, 0.45, p.z + n.z * W * side);
         const bulb = new THREE.Mesh(bulbGeo, bulbMat); bulb.position.set(post.position.x, 1.0, post.position.z);
-        this.park.add(post, bulb);
+        bits.add(post, bulb);
       }
     }
     // Boarding platform beside the lift hill, with steps down to the end of the path.
     const deck = rb(9, LIFT.y - 0.2, 3.6, 0xf3f0ff, -5, (LIFT.y - 0.2) / 2, 2.4, 0.2);
     const edgeStripe = rb(9, 0.08, 0.3, 0xffd23a, -5, LIFT.y - 0.17, 0.75, 0.03);
-    this.park.add(deck, edgeStripe);
-    for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; this.park.add(rb(2.4, h, 0.7, 0xe2dcf5, -4.5, h / 2, 4.55 + (2 - k) * 0.7, Math.min(0.1, h * 0.3))); }
-    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.9); this.park.add(sign);
+    bits.add(deck, edgeStripe);
+    for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; bits.add(rb(2.4, h, 0.7, 0xe2dcf5, -4.5, h / 2, 4.55 + (2 - k) * 0.7, Math.min(0.1, h * 0.3))); }
+    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.9); bits.add(sign);
     // Theme-park dressing along the path, plus a Ferris wheel and a carousel in the distance.
-    const dressed = dressPark(this, W); this.park.add(dressed.group); this.scene.add(dressed.landmarks); this.spinners = dressed.spinners;
+    const dressed = dressPark(this, W); bits.add(dressed.group); this.landmarks = dressed.landmarks; this.scene.add(dressed.landmarks); this.spinners = dressed.spinners;
   }
 
   nearestS(x, z) {
@@ -331,6 +380,49 @@ export class World {
       const rider = buildPartner(VOICES[voice].color, voice); this.decor.add(rider);
       this.voiceRiders.push({ rider, at: vt.userData.at });
     }
+  }
+
+  // My coasters behind yours. songs: [{ key, title, song }]. Rebuilds only when something changed.
+  setGallery(songs) {
+    const key = songs.map(x => x.key).join('|');
+    if (key === this.galleryKey) return; this.galleryKey = key;
+    const resized = songs.length !== this.lanes.length;
+    this.lanes = songs.map(x => ({ env: ENV_LOOK[x.song.env] ? x.song.env : 'meadow', song: x.song, title: x.title }));
+    if (resized) {
+      const wp = this.walker && this.walker.position.clone();
+      this.shapeTerrain(); this.buildPark();
+      if (wp && !this.flight) this.walkS = Math.min(this.pathLen, this.nearestS(wp.x, wp.z));
+      if (this.walkTarget !== null) this.walkTarget = Math.min(this.walkTarget, this.pathLen);
+    }
+    this.paintGround();
+    if (this.gallery) { disposeGroup(this.gallery); this.scene.remove(this.gallery); }
+    this.gallery = new THREE.Group(); this.scene.add(this.gallery);
+    this.lanes.forEach((l, i) => this.gallery.add(this.laneGroup(l, i)));
+  }
+  // One saved coaster, standing still in its lane: track, voice tracks, the park beside it, lift, platforms and a name sign.
+  laneGroup(lane, i) {
+    const { song, env } = lane, g = new THREE.Group(); g.position.z = laneZ(i);
+    g.add(buildTrack(song, { tunnels: true, env }));
+    for (const voice of VOICE_IDS) { const vt = buildVoiceTrack(song, voice); if (vt) g.add(vt); }
+    const spots = [[2, 7.5], [1, -11], [3, 10.5], [0.5, -14], [2.5, 13.5]];
+    for (let bar = 0; bar < song.bars; bar++) {
+      const count = [0, 0, 1, 5][song.dyn?.[bar] || 2];
+      for (let k = 0; k < count; k++) {
+        const [dx, z] = spots[k], t = env === 'water' ? this.boat() : env === 'stars' ? this.star(k + bar) : this.tree();
+        t.position.set((bar * BEATS_PER_BAR + dx) * BEAT_LEN, 0, z); g.add(t);
+      }
+    }
+    // Lift hill up to the first note, and the brake run down to the exit platform.
+    const top = pointAt(song, 0), lift = [];
+    for (let k = 0; k <= 24; k++) { const t = k / 24; lift.push(new THREE.Vector3(LIFT.x0 + (LIFT.x1 - LIFT.x0) * t, LIFT.y + 0.25 + (top.y - LIFT.y - 0.25) * (t < 0.45 ? 0 : (t - 0.45) / 0.55), 0)); }
+    g.add(...railSet(lift));
+    const len = totalBeats(song), x0 = len * BEAT_LEN, y0 = heightAt(song, len - 0.001), yP = LIFT.y + 0.25, run = [];
+    for (let k = 0; k <= 40; k++) { const u = k / 40 * EXIT.end, e = Math.min(1, u / EXIT.run); run.push(new THREE.Vector3(x0 + u, y0 + (yP - y0) * e * e * (3 - 2 * e), 0)); }
+    g.add(...railSet(run));
+    for (const [x, w] of [[-5, 9], [x0 + EXIT.stop, 9]]) g.add(rb(w, LIFT.y - 0.2, 3.6, 0xf3f0ff, x, (LIFT.y - 0.2) / 2, 2.4, 0.2), rb(w, 0.08, 0.3, 0xffd23a, x, LIFT.y - 0.17, 0.75, 0.03));
+    const car = buildCar(); car.position.set(LIFT.x0 + 1, LIFT.y + 0.4, 0); g.add(car);
+    const sign = this.textSprite(lane.title, '#7A5CC8'); sign.position.set(-5, 4.6, 3.9); g.add(sign);
+    return g;
   }
 
   // Starry night, Fast & Slow: a big star that twinkles once on every beat (a glint of light, not a lamp switching on).
@@ -488,7 +580,10 @@ export class World {
       if (c.line) c.line.color.setHex(beat >= c.beat && beat < c.beat + 0.5 ? 0xfff0a0 : 0x8c86c9);
     }
     // The Milky Way brightens in loud bars and fades in soft ones.
-    if (this.env === 'stars') { const lv = this.song.dyn?.[Math.floor(b / BEATS_PER_BAR)] || 2, target = [0.3, 0.3, 0.55, 1][lv]; this.milkyWay.material.opacity += (target - this.milkyWay.material.opacity) * Math.min(1, dt * 3); }
+    // The sky follows the place you are looking at: in the park, the lane you stand beside; elsewhere, your coaster's.
+    const focusEnv = this.mode === 'hub' && this.walker ? this.envAtZ(this.walker.position.z + this.hubView.pan.z) : this.env;
+    this.blendSky(ENV_LOOK[focusEnv] || ENV_LOOK.meadow, this.reducedMotion ? 1 : Math.min(1, dt * 1.2));
+    { const lv = this.env === 'stars' && this.mode !== 'hub' ? this.song.dyn?.[Math.floor(b / BEATS_PER_BAR)] || 2 : 2, target = [0.3, 0.3, 0.55, 1][lv] * (this.skyStars ?? 0); this.milkyWay.material.opacity += (target - this.milkyWay.material.opacity) * Math.min(1, dt * 3); }
     // Beat station lamps: each one lights when its clap sounds.
     for (const l of this.coaster.userData.lamps || []) {
       const on = beat >= l.beat && beat < l.beat + (l.soft ? 0.3 : 0.35);
