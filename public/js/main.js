@@ -1,5 +1,6 @@
 // Tuneland app: screens, the talking guide, stations, ride and sharing.
-import { World } from './world.js';
+import { World, PLOTS } from './world.js';
+import { startGame, GAME_INFO } from './minigames.js';
 import { engine } from './audio.js';
 import { renderGrid, beatLabel, lengthWords } from './grid.js';
 import { AVATAR_OPTIONS, GUIDE_OPTIONS, defaultLook, defaultGuide } from './avatar.js';
@@ -60,7 +61,12 @@ function show(name, modeClass = name) {
 }
 // Park music plays in the park and while you set up your rider; it stops whenever your own song can play.
 const parkLevel = k => { const v = P.settings[k]; return typeof v === 'number' ? v : k === 'musicVol' && P.settings.music === false ? 0 : k === 'musicVol' ? 70 : 100; };
-function syncMusic() { engine.setParkLevels(parkLevel('musicVol') / 100, parkLevel('crowdVol') / 100); engine.setMusic(['hub', 'setup'].includes(screen)); }
+let gameOn = false; // a ride's mini game has its own music, so the park music waits
+function syncMusic() { engine.setParkLevels(parkLevel('musicVol') / 100, parkLevel('crowdVol') / 100); engine.setMusic(!gameOn && ['hub', 'setup'].includes(screen)); }
+function playRide(id) {
+  gameOn = true; syncMusic(); $('bubble').hidden = true;
+  startGame(id, { engine, world, dialog, announce, $, onEnd: () => { gameOn = false; syncMusic(); lastNear = undefined; } });
+}
 let toastTimer;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3400); }
 function announce(msg) { const a = $('announce'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 30); }
@@ -86,47 +92,53 @@ function describeSong(song) {
   return `Your coaster has ${song.melody.length} notes. It climbs as high as ${noteName(hi)} and dips to ${noteName(lo)}, with ${longs} long flat stretches. At ${song.bpm} beats per minute the ride lasts ${Math.round(S.durationSeconds(song))} seconds.`;
 }
 // Tunnels belong to Loud & Soft: they stay hidden until you have been to that station (shared rides always show them).
-function refreshWorldSong(song = P.song, share = false) { world.showTunnels = share || !!P.seenDynamics || station === 'dynamics'; world.setSong(song); refreshGallery(); $('scene-desc').textContent = describeSong(song); }
-// My coasters stand in lanes behind the one you are building (that one is on the main track, so it is left out).
-let gallery = [];
-function refreshGallery() {
-  gallery = (P.coasters || []).map((c, idx) => ({ idx, c })).filter(({ c }) => !(P.song.saved && c.saved === P.song.saved))
-    .map(({ idx, c }) => ({ idx, key: (c.saved || idx) + ':' + S.encodeSong(c) + ':' + c.env, title: c.title || 'Untitled', song: S.clampSong(S.cloneSong(c)) }));
-  world.setGallery(gallery);
+function refreshWorldSong(song = P.song, share = false) { world.showTunnels = share || !!P.seenDynamics || station === 'dynamics'; world.setSong(song); refreshPark(); $('scene-desc').textContent = describeSong(song); }
+// The park: every coaster has its own plot, with its own path of stations, in the place it was built for.
+// Plots are kept on each coaster, so a coaster's area never moves when others are added or removed.
+function ensurePlots() {
+  const used = new Set(), take = () => { let k = 0; while (used.has(k)) k++; used.add(k); return k; };
+  const linked = P.song.saved ? P.coasters.find(c => c.saved === P.song.saved) : null;
+  const oldestFirst = [...P.coasters].reverse(), ok = v => Number.isInteger(v) && v >= 0 && v < PLOTS.length && !used.has(v);
+  for (const c of oldestFirst) { if (ok(c.plot)) used.add(c.plot); else c.plot = undefined; }
+  if (!linked) { if (ok(P.song.plot)) used.add(P.song.plot); else P.song.plot = take(); }
+  for (const c of oldestFirst) if (c.plot === undefined) c.plot = take();
+  if (linked) P.song.plot = linked.plot;
 }
-function nearestLane() {
-  let best = null; (world.galleryS || []).forEach((s, i) => { const d = Math.abs(world.walkS - s); if (d < 3 && (!best || d < best.d)) best = { i, d }; });
-  return best ? best.i : null;
+let others = []; // the other plots: { idx in My coasters, plot, title, song }
+function refreshPark() {
+  ensurePlots();
+  others = P.coasters.map((c, idx) => ({ idx, c })).filter(({ c }) => !(P.song.saved && c.saved === P.song.saved))
+    .map(({ idx, c }) => ({ idx, plot: c.plot, key: (c.saved || idx) + ':' + S.encodeSong(c) + ':' + c.env, title: c.title || 'Untitled', song: S.clampSong(S.cloneSong(c)) }));
+  world.setPark(others, P.song.plot ?? 0);
 }
-function laneTalk(i) {
-  const g = gallery[i]; if (!g) return;
-  const c = g.song, where = ENVIRONMENTS[c.env]?.label || 'Meadow';
-  hubTalk.start([{ say: `This is “${g.title}”, one of My coasters. It runs ${where === 'On the water' ? 'on the water' : 'in the ' + where.toLowerCase()}: ${c.bars} bars, ${c.melody.length} notes, ${c.bpm} BPM.`, shape: 'ticket',
-    actions: [{ label: 'Edit this coaster', primary: true, run: () => editSaved(g.idx) }, { label: 'Next stop', run: () => walkBy(1) }] }]);
-  announce(`You are at “${g.title}”, one of My coasters. Press E or Enter to edit it.`);
-}
-// Bring a saved coaster onto the main track to edit it. The coaster you were building takes its place in a lane.
-function editSaved(idx) {
-  const target = P.coasters[idx]; if (!target) return;
+// Start building another plot's coaster. The coaster you were building keeps its plot: if it is not in
+// My coasters yet, it is saved there first (it is never lost).
+function activateZone(zi, then) {
+  const z = others[zi], target = z && P.coasters[z.idx]; if (!target) return;
   const cur = P.song, unsaved = cur.melody.length > 0 && !isSaved(cur), full = P.coasters.length >= 10;
   const dropped = unsaved && full ? [...P.coasters].reverse().find(c => c !== target) : null;
-  dialog(`Edit “${target.title || 'Untitled'}”?`, `<p>It moves onto the main track, and every station works on it. Your changes are kept in My coasters as you go.</p>
-    ${unsaved ? `<p>“${esc(cur.title || 'Untitled')}”, the coaster on the main track now, is not in My coasters yet. It will be saved there and get its own lane.${dropped ? ` My coasters is full, so the oldest one, “${esc(dropped.title || 'Untitled')}”, will be removed.` : ''}</p>` : '<p>The coaster on the main track now goes back to its lane.</p>'}`, [
-    { label: 'Cancel' },
-    { label: 'Edit this coaster', primary: true, run: () => {
-      if (unsaved) {
-        const copy = S.cloneSong(cur); copy.saved = new Date().toISOString();
-        P.coasters.unshift(copy); if (dropped) P.coasters.splice(P.coasters.indexOf(dropped), 1);
-        P.savedCount = (P.savedCount || 0) + 1; if (P.savedCount >= 2) award('second-song'); if (P.savedCount >= 3) award('night-owl');
-      }
-      P.song = S.clampSong(S.cloneSong(target)); P.song.saved = target.saved; P.env = P.song.env;
-      undoStack = []; future = []; selectedNote = null; world.clearExit(); world.seated = false; world.walkTarget = null;
-      save(); goHub();
-      const first = STATIONS[0];
-      hubTalk.start([{ say: `“${target.title || 'Untitled'}” is on the main track now. Every station works on it.`, shape: 'happy', actions: [{ label: `Fly to ${first.name}`, primary: true, run: () => flyTo(spot(first), first) }, { label: 'Stay here' }] }]);
-      announce(`“${target.title || 'Untitled'}” is on the main track now.`);
-    } },
-  ]);
+  const go = () => {
+    if (unsaved) {
+      const copy = S.cloneSong(cur); copy.saved = new Date().toISOString();
+      P.coasters.unshift(copy); if (dropped) P.coasters.splice(P.coasters.indexOf(dropped), 1);
+      P.savedCount = (P.savedCount || 0) + 1; if (P.savedCount >= 2) award('second-song'); if (P.savedCount >= 3) award('night-owl');
+    }
+    P.song = S.clampSong(S.cloneSong(target)); P.song.saved = target.saved; P.env = P.song.env;
+    undoStack = []; future = []; selectedNote = null; world.clearExit(); world.seated = false; world.walkTarget = null;
+    save(); refreshWorldSong(); goHub();
+    toast(`Now building “${target.title || 'Untitled'}”. Changes are kept in My coasters.`);
+    then && then();
+  };
+  if (!dropped) return go();
+  dialog(`Build “${target.title || 'Untitled'}”?`, `<p>“${esc(cur.title || 'Untitled')}” is not in My coasters yet, so it will be saved there first. My coasters is full, so the oldest one, “${esc(dropped.title || 'Untitled')}”, will be removed, and its area with it.</p>`,
+    [{ label: 'Cancel' }, { label: 'Go ahead', primary: true, run: go }]);
+}
+function otherTalk(n) {
+  const z = others[n.zone], st = STATIONS[n.i]; if (!z || !st) return;
+  const enter = () => activateZone(n.zone, () => enterStop(st));
+  hubTalk.start([{ say: `${st.id === 'platform' ? 'The platform' : st.name} of “${z.title}”. ${st.id === 'platform' ? 'Climb aboard to ride it.' : 'Go in to change this coaster.'}`, shape: st.id === 'platform' ? 'ticket' : 'cube',
+    actions: [{ label: st.id === 'platform' ? `Board “${z.title}”` : `Enter ${st.name}`, primary: true, run: enter }] }]);
+  announce(`You are at ${st.name} of “${z.title}”. Press E or Enter to go in.`);
 }
 
 function dialog(title, html, actions) {
@@ -247,14 +259,13 @@ function goHub() {
   lastNear = undefined; hubTick(true);
   setTimeout(() => hubTalk.focusFirst(), 50);
 }
-function nearestStation() {
-  let best = null; for (const st of STATIONS) { const d = Math.abs(world.walkS - spot(st)); if (d < 3 && (!best || d < best.d)) best = { st, d }; }
-  return best?.st || null;
-}
+function nearestStation() { const n = world.stopNear(); return n && n.zone < 0 ? STATIONS[n.i] : null; }
 const nextStation = () => STATIONS.find(s => !isDone(s.id) && isOpen(s)) || STATIONS.at(-1);
 function hubTick(force) {
-  const st = world.walkTarget === null ? nearestStation() : null, ln = world.walkTarget === null && !st ? nearestLane() : null;
-  const nearKey = st || (ln !== null ? 'lane' + ln : null);
+  const near = world.walkTarget === null && !world.flight ? world.stopNear() : null;
+  const st = near && near.zone < 0 ? STATIONS[near.i] : null, other = near && near.zone >= 0 ? near : null;
+  const ride = !near && world.walkTarget === null && !world.flight ? world.rideNear() : null;
+  const nearKey = st || (other ? other.zone + ':' + other.i : ride ? 'ride:' + ride.id : null);
   if (nearKey === lastNear && !force) return; lastNear = nearKey;
   if (world.walkTarget !== null && !force) return;
   if (!P.welcomed) {
@@ -265,7 +276,11 @@ function hubTick(force) {
       { say: `Let's start at ${nextStation().name}.`, actions: [{ label: `Walk to ${nextStation().name}`, primary: true, run: () => walkTo(spot(nextStation())) }] },
     ]);
   }
-  if (ln !== null && P.welcomed) return laneTalk(ln);
+  if (other && P.welcomed) return otherTalk(other);
+  if (ride && P.welcomed) {
+    hubTalk.start([{ say: `${ride.id === 'teacups' ? 'These are' : 'This is'} the ${ride.name.toLowerCase()}. ${GAME_INFO[ride.id].pitch}`, shape: 'happy', actions: [{ label: `Play: ${GAME_INFO[ride.id].title.split(': ')[1]}`, primary: true, run: () => playRide(ride.id) }] }]);
+    return announce(`You are at the ${ride.name.toLowerCase()}. Press E or Enter to play its game.`);
+  }
   if (st && isOpen(st) && st.id === 'platform') {
     hubTalk.start([{ say: hubLine(st), shape: 'ticket', actions: [{ label: 'Board the coaster', primary: true, run: boardCoaster }] }]);
     announce('You are at the platform. Press E or Enter to board your coaster.');
@@ -295,8 +310,14 @@ function hubLine(st) {
 }
 // You can walk as far as the furthest station that is open.
 // With saved coasters, the walkway past the platform leads along their lanes.
-const maxWalk = () => gallery.length && isOpen(STATIONS.at(-1)) ? world.pathLen : Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
-function walkTo(s) { if (world.flight) return; world.walkTarget = Math.min(s, maxWalk()); hubTalk.start([{ say: 'Off we go!' }]); }
+const maxWalk = () => Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
+// Walk along your path to a stop. If you are off the path (out exploring the park), the guide flies you there.
+function walkTo(s) {
+  if (world.flight) return;
+  s = Math.min(s, maxWalk());
+  if (!world.onPath()) { const st = STATIONS.find(x => Math.abs(spot(x) - s) < 0.5) || STATIONS[0]; return flyTo(s, st); }
+  world.walkS = world.nearestS(world.walkPos.x, world.walkPos.z); world.walkTarget = s; hubTalk.start([{ say: 'Off we go!' }]);
+}
 // The route map is a shortcut: hold on to the guide and it flies you straight to that stop.
 function flyTo(s, st) {
   if (world.boarding || world.seated || world.flight) return;
@@ -306,7 +327,15 @@ function flyTo(s, st) {
   world.fly(s, () => { lastNear = undefined; hubTick(true); });
 }
 function walkBy(dir) {
-  const ss = [...STATIONS.map(spot), ...(world.galleryS || [])].sort((a, b) => a - b), cur = world.walkTarget ?? world.walkS;
+  const zone = world.zoneAtWalker();
+  if (zone >= 0) {
+    // In another coaster's area: hop between its stops with the guide.
+    const near = world.stopNear(12), cur = near && near.zone === zone ? near.i : dir > 0 ? -1 : STATIONS.length;
+    const i = Math.max(0, Math.min(STATIONS.length - 1, cur + dir)), z = others[zone];
+    hubTalk.start([{ say: `Flying to ${STATIONS[i].name} of “${z.title}”!`, shape: 'happy' }]);
+    return world.fly(0, () => { lastNear = undefined; hubTick(true); }, world.stopPoint(zone, i));
+  }
+  const ss = STATIONS.map(spot), cur = world.walkTarget ?? (world.onPath() ? world.nearestS(world.walkPos.x, world.walkPos.z) : world.walkS);
   const target = dir > 0 ? ss.find(s => s > cur + 0.5) : [...ss].reverse().find(s => s < cur - 0.5);
   if (target !== undefined) walkTo(target);
 }
@@ -339,34 +368,31 @@ const held = new Set();
 // Walking keys follow the screen, not the order of the stops: Right walks toward the right of the screen
 // wherever the winding path is heading, Up walks away from you, and so on.
 const WALK_KEYS = { ArrowRight: [1, 0], KeyD: [1, 0], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1] };
-let walkSign = 1, freshPress = false;
+// Which way the held keys point, on the ground, turned with the camera. Null when no walking key is held.
 function heldWalkDir() {
   let kx = 0, kz = 0; for (const k of held) if (WALK_KEYS[k]) { kx += WALK_KEYS[k][0]; kz += WALK_KEYS[k][1]; }
-  if (!kx && !kz) return 0;
-  // Keys follow the screen, so when you turn the camera, turn the keys with it.
-  const yaw = world.hubView.yaw, dx = kx * Math.cos(yaw) + kz * Math.sin(yaw), dz = -kx * Math.sin(yaw) + kz * Math.cos(yaw);
-  const t = world.curve.getTangentAt(Math.max(0, Math.min(1, world.walkS / world.pathLen)));
-  const along = (t.x * dx + t.z * dz) / Math.hypot(dx, dz);
-  if ((Math.abs(along) > 0.25 || freshPress) && along) walkSign = Math.sign(along); // on a bend that runs straight toward you, keep going the same way
-  freshPress = false;
-  return walkSign;
+  if (!kx && !kz) return null;
+  const yaw = world.hubView.yaw, dx = kx * Math.cos(yaw) + kz * Math.sin(yaw), dz = -kx * Math.sin(yaw) + kz * Math.cos(yaw), l = Math.hypot(dx, dz);
+  return { x: dx / l, z: dz / l };
 }
 const isField = t => t.matches('input, textarea, select, [contenteditable]');
 document.addEventListener('keydown', e => {
   if (screen !== 'hub' || $('dlg').open || isField(e.target)) return;
-  if (WALK_KEYS[e.code]) { if (!held.has(e.code)) freshPress = true; held.add(e.code); e.preventDefault(); return; }
+  if (WALK_KEYS[e.code]) { held.add(e.code); e.preventDefault(); return; }
+  // Space jumps (over the path rails, for example). It no longer presses the button that has focus; Enter still does.
+  if (e.code === 'Space') { e.preventDefault(); world.jump(); return; }
   const onButton = e.target.closest('button, a');
   if (e.code === 'KeyE' || ((e.code === 'Enter' || e.code === 'NumpadEnter') && !onButton)) {
     const st = nearestStation(); if (st && isOpen(st)) { e.preventDefault(); enterStop(st); return; }
-    const ln = nearestLane(); if (ln !== null && gallery[ln]) { e.preventDefault(); editSaved(gallery[ln].idx); }
+    const n = world.stopNear(); if (n && n.zone >= 0) { e.preventDefault(); activateZone(n.zone, () => enterStop(STATIONS[n.i])); return; }
+    const r = !n && world.rideNear(); if (r) { e.preventDefault(); playRide(r.id); }
   }
 });
 document.addEventListener('keyup', e => {
-  if (!held.delete(e.code) || screen !== 'hub' || held.size) return;
-  const near = STATIONS.find(st => Math.abs(spot(st) - world.walkS) < 5 && isOpen(st));
-  if (near) world.walkTarget = spot(near);
-  else { const ls = (world.galleryS || []).find(s => Math.abs(s - world.walkS) < 5); if (ls !== undefined) world.walkTarget = ls; }
+  if (e.code === 'Space' && screen === 'hub' && !isField(e.target) && !$('dlg').open) e.preventDefault();
+  held.delete(e.code);
 });
+addEventListener('blur', () => held.clear());
 
 function renderNav() {
   // Route map: one circle per station, joined by a line. Filled circles are stations you have visited.
@@ -1242,7 +1268,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (screen === 'hub') {
     const dir = heldWalkDir();
-    if (dir && !world.boarding && !world.seated && !world.flight) world.walkTarget = Math.max(0, Math.min(maxWalk(), world.walkS + dir * 2));
+    if (dir && !world.boarding && !world.seated && !world.flight) { world.walkTarget = null; world.moveDir = dir; } else world.moveDir = null;
     hubTick(false);
   }
   const beat = (screen === 'station' || screen === 'ride') ? engine.beat() : 0;

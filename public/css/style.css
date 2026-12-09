@@ -366,3 +366,16 @@ dialog.wide { max-width: min(1040px, calc(100vw - 24px)); }
 .len-btn span { font-weight: 500; }
 .len-btn .note-icon { flex: none; }
 .cell:not(.beat-start) { border-left-style: dotted; border-left-color: #E2E0EA; }
+/* ride mini games */
+dialog.game { max-width: min(620px, calc(100vw - 24px)); }
+.game-status { min-height: 3em; font-weight: 600; }
+.tap-btn { display: block; width: 100%; min-height: 72px; font-size: 1.3rem; margin-top: 10px; }
+.rhythm-dots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin: 8px 0 12px; }
+.rhythm-dots span { height: 26px; border-radius: 8px; border: 1.5px solid var(--line); background: var(--cream); }
+.rhythm-dots span.beat { border-color: #A9A5C2; }
+.rhythm-dots span.on { background: #9B6BD6; border-color: var(--ink); }
+.rhythm-dots span.lit { background: #FFD23A; }
+/* While a ride game is open, keep the ride itself in view: the panel sits at the side over a light veil. */
+dialog.game { max-width: min(460px, calc(100vw - 24px)); margin: auto 24px auto auto; }
+dialog.game::backdrop { background: rgba(31, 99, 242, .12); }
+@media (max-width: 760px) { dialog.game { margin: auto 12px 12px; } }

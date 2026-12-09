@@ -3,7 +3,7 @@ import * as THREE from '../vendor/three.module.js';
 import { BEAT_LEN, BEATS_PER_BAR, PALETTE, TRACK_BASE, CHORDS, VOICES, VOICE_IDS } from './config.js';
 import { buildTrack, buildVoiceTrack, disposeGroup, pointAt, tangentAt, heightAt } from './track.js';
 import { buildAvatar, buildGuide, buildCar, stepGuide, buildPartner } from './avatar.js';
-import { dressPark, pennant, FLAG } from './parkdecor.js';
+import { dressPark, pennant, FLAG, RIDES } from './parkdecor.js';
 import { totalBeats, beatHits } from './song.js';
 import { roundBox, smat, own, rb, mesh, cyl, tube, starGeometry, seeded } from './soft.js';
 
@@ -16,11 +16,16 @@ export const PARK = {
   path: [[72, 60], [60, 56], [46, 56], [32, 57], [19, 53], [13, 46], [20, 41], [33, 40.5], [46, 40], [60, 37], [64, 31.5], [53, 28], [41, 27.5], [28, 28], [16, 26], [6, 23], [-6, 20], [-7, 11.5], [-4.5, 6]],
   spots: [[60, 56], [13, 46], [33, 40.5], [60, 37], [53, 28], [28, 28], [9, 24], [-4.5, 6]],
 };
-// My coasters: every saved coaster stands in its own lane behind yours, each in the place it was built for.
-// A walkway carries on past the boarding platform and runs along the start of every lane.
-export const LANE = { first: -34, gap: 30, half: 15, walkX: -13.5 };
-export const laneZ = i => LANE.first - LANE.gap * i;
-const galleryPath = n => n ? [[-9.5, 7.2], [-13.5, 3], [-13.5, -8], ...Array.from({ length: n }, (_, i) => [LANE.walkX, laneZ(i) + 5]), [LANE.walkX, laneZ(n - 1) - 4]] : [];
+// The whole park: every coaster is its own area (a plot), with its own path of stations, in the place it was built for.
+// Plots sit on a grid with open ground between them, where the other rides stand. The plot you are building is
+// always drawn at the origin and the others around it, so the coaster code never needs an offset.
+export const PLOTS = [[0, 0], [-240, -125], [-240, 125], [240, -125], [240, 125], [0, -125], [-240, 0], [240, 0], [0, 125], [0, -250], [-240, -250], [240, -250]];
+// The ground a plot covers, around its coaster (x) and its path of stations (z).
+export const plotRect = song => ({ x0: -42, x1: Math.max(96, totalBeats(song) * BEAT_LEN + 34), z0: -24, z1: 74 });
+const rectDist = (r, x, z) => {
+  const dx = Math.max(r.x0 - x, 0, x - r.x1), dz = Math.max(r.z0 - z, 0, z - r.z1);
+  return dx || dz ? Math.hypot(dx, dz) : -Math.min(x - r.x0, r.x1 - x, z - r.z0, r.z1 - z);
+};
 // What each environment looks like. The music rules are the same everywhere.
 const ENV_LOOK = {
   meadow: { floor: [0x8fd16f, 0x7fc767, 0x9bd879], hill: [0x6fb65f, 0x5a9f55], path: PALETTE.path, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1 },
@@ -53,6 +58,7 @@ export class World {
     this.car = buildCar(); this.scene.add(this.car);
     this.rider = null; this.walker = null;
     this.guide = buildGuide(); this.scene.add(this.guide); this.hubView = { zoom: 1, yaw: 0, pitch: 0, pan: new THREE.Vector3() }; this.trees = []; this.critters = [];
+    this.walkPos = new THREE.Vector3(); this.jumpY = 0; this.vy = 0; this.moveDir = null;
     this.walkS = 0; this.walkTarget = null; this.boarding = null; this.seated = false; this.carAt = 0;
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -69,14 +75,14 @@ export class World {
 
   ground() {
     // Soft low-poly ground: flat where the park and the coaster are, rolling hills beyond.
-    const geo = new THREE.PlaneGeometry(1600, 1400, 120, 105); geo.rotateX(-Math.PI / 2); geo.translate(120, 0, 20);
+    const geo = new THREE.PlaneGeometry(2600, 2200, 210, 178); geo.rotateX(-Math.PI / 2); geo.translate(60, 0, 0);
     const pos = geo.attributes.position, jit = seeded(3);
     this.terrainJ = []; this.terrainN = [];
     for (let i = 0; i < pos.count; i++) { this.terrainJ.push(jit()); this.terrainN.push(jit()); }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(pos.count * 3), 3));
     this.terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
     this.terrain.receiveShadow = true; this.scene.add(this.terrain);
-    this.lanes = []; this.shapeTerrain();
+    this.zones = []; this.song = null; this.shapeTerrain();
     // Wave crests, only on the water (built in paintGround).
     this.waves = new THREE.Group(); this.scene.add(this.waves);
     this.crest = smat(0xf2f7ff); this.crestGeo = new THREE.IcosahedronGeometry(0.6, 0);
@@ -140,22 +146,32 @@ export class World {
     }
   }
 
-  // Ground heights: flat where the park, your coaster and the lanes of My coasters are, rolling hills beyond.
+  // Every plot in view: yours at the origin (your coaster's environment) and the others around it.
+  get areas() {
+    const mine = { rect: plotRect(this.song || { bars: 8 }), env: this.env || 'meadow' };
+    return [mine, ...this.zones.map(z => ({ rect: z.rect, env: z.env }))];
+  }
+  // Ground heights: flat across the whole park, rolling hills beyond it.
   shapeTerrain() {
-    const pos = this.terrain.geometry.attributes.position, flatMin = this.lanes.length ? laneZ(this.lanes.length - 1) - 25 : -35;
+    const pos = this.terrain.geometry.attributes.position, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (const a of this.areas) { b.x0 = Math.min(b.x0, a.rect.x0); b.x1 = Math.max(b.x1, a.rect.x1); b.z0 = Math.min(b.z0, a.rect.z0); b.z1 = Math.max(b.z1, a.rect.z1); }
+    b.x0 -= 50; b.x1 += 50; b.z0 -= 40; b.z1 += 40; this.parkBox = b;
     this.terrainH = [];
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
-      const out = Math.max(0, (z - 85) / 60) + Math.max(0, (flatMin - z) / 60) + Math.max(0, (x - 340) / 60) + Math.max(0, (-60 - x) / 60);
+      const out = Math.max(0, b.z0 - z, z - b.z1) / 60 + Math.max(0, b.x0 - x, x - b.x1) / 60;
       const k = Math.min(1, out), h = (Math.sin(x * 0.03) * Math.cos(z * 0.035) * 7 + Math.sin(x * 0.07 + z * 0.05) * 3 + 6) * k * k;
       this.terrainH.push(Math.max(0, h) + (k > 0 ? (this.terrainJ[i] - 0.5) * 0.6 * k : 0));
     }
+    // The mountains and islands ring the whole park, however big it grows.
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, sc = Math.min(2, Math.max(1, (Math.hypot(b.x1 - b.x0, b.z1 - b.z0) / 2 + 150) / 300));
+    for (const g of [this.mountains, this.islands]) if (g) { g.scale.setScalar(sc); g.position.set(cx - 35 * sc, 0, cz - 15 * sc); }
   }
-  // Which environment the ground belongs to at depth z: your coaster's, or the lane's of a saved coaster.
-  envAtZ(z) {
-    if (z >= LANE.first + LANE.half || !this.lanes.length) return this.env;
-    const i = Math.floor((LANE.first + LANE.half - z) / LANE.gap);
-    return this.lanes[i]?.env || this.env;
+  // Which place the ground at (x, z) belongs to: the plot it is in, or the nearest one.
+  envAt(x, z) {
+    let best = this.env, bd = Infinity;
+    for (const a of this.areas) { const d = rectDist(a.rect, x, z); if (d < bd) { bd = d; best = a.env; } }
+    return best;
   }
 
   // Meadow, water or starry night: the environment decides which things show the music, never what they show.
@@ -169,14 +185,14 @@ export class World {
   // and where water meets land there is a strip of sand, so the places join up naturally.
   paintGround() {
     const pos = this.terrain.geometry.attributes.position, col = this.terrain.geometry.attributes.color, c = new THREE.Color(), mix = new THREE.Color();
-    const OFF = [-7, -3.5, 0, 3.5, 7], sand = new THREE.Color(0xf2dcaa);
+    const OFF = [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]], sand = new THREE.Color(0xf2dcaa);
     for (let i = 0; i < pos.count; i++) {
-      const z = pos.getZ(i), n = this.terrainN[i], look = ENV_LOOK[this.envAtZ(z)] || ENV_LOOK.meadow;
+      const x = pos.getX(i), z = pos.getZ(i), n = this.terrainN[i], look = ENV_LOOK[this.envAt(x, z)] || ENV_LOOK.meadow;
       const h = look.flat ? 0 : this.terrainH[i];
       pos.setY(i, h);
       mix.setRGB(0, 0, 0); let water = 0;
-      for (const o of OFF) {
-        const lk = ENV_LOOK[this.envAtZ(z + o)] || ENV_LOOK.meadow; if (lk.flat) water++;
+      for (const [ox, oz] of OFF) {
+        const lk = ENV_LOOK[this.envAt(x + ox, z + oz)] || ENV_LOOK.meadow; if (lk.flat) water++;
         c.setHex(h > 3 ? lk.hill[n > 0.5 ? 0 : 1] : lk.floor[Math.floor(n * lk.floor.length)]); mix.r += c.r / OFF.length; mix.g += c.g / OFF.length; mix.b += c.b / OFF.length;
       }
       if (water && water < OFF.length) mix.lerp(sand, look.flat ? 0.75 : 0.45); // the shore
@@ -185,14 +201,17 @@ export class World {
     pos.needsUpdate = true; col.needsUpdate = true; this.terrain.geometry.computeVertexNormals();
     // Wave crests wherever there is water, clear of every track.
     this.scene.remove(this.waves); this.waves = new THREE.Group(); this.scene.add(this.waves);
-    const zMin = this.lanes.length ? laneZ(this.lanes.length - 1) - 30 : -110, span = Math.round(110 - zMin), xSpan = this.lanes.length ? 320 : 260;
-    const count = Math.round(260 * span / 220 * xSpan / 260);
-    for (let k = 0; k < count; k++) {
-      const x = -90 + (k * 37) % xSpan, z = 110 - ((k * 53) % span);
-      if (Math.abs(z) < 4 || this.lanes.some((l, i) => Math.abs(z - laneZ(i)) < 4) || !(ENV_LOOK[this.envAtZ(z)] || {}).flat) continue;
-      const m = new THREE.Mesh(this.crestGeo, this.crest); m.scale.set(1.6, 0.15, 0.5); m.position.set(x, 0.02, z); m.rotation.y = k; this.waves.add(m);
-    }
-    const envs = [this.env, ...this.lanes.map(l => l.env)];
+    const offs = [new THREE.Vector3(), ...this.zones.map(zn => zn.off)];
+    this.areas.forEach((a, k) => {
+      if (!(ENV_LOOK[a.env] || {}).flat) return;
+      const r = a.rect, o = offs[k];
+      for (let j = 0; j < 150; j++) {
+        const x = r.x0 - 10 + ((j * 37) % Math.round(r.x1 - r.x0 + 20)), z = r.z0 - 10 + ((j * 53) % Math.round(r.z1 - r.z0 + 20));
+        if (Math.abs(z - o.z) < 4.5) continue;
+        const m = new THREE.Mesh(this.crestGeo, this.crest); m.scale.set(1.6, 0.15, 0.5); m.position.set(x, 0.02, z); m.rotation.y = j; this.waves.add(m);
+      }
+    });
+    const envs = this.areas.map(a => a.env);
     this.mountains.visible = envs.some(e => e !== 'water'); this.islands.visible = envs.includes('water');
     if (this.pathMesh) this.pathMesh.material.color.set((ENV_LOOK[this.env] || ENV_LOOK.meadow).path);
   }
@@ -213,14 +232,14 @@ export class World {
   }
 
   buildPark() {
-    if (this.parkBits) { this.park.remove(this.parkBits); this.scene.remove(this.landmarks); }
     const bits = new THREE.Group(); this.parkBits = bits; this.park.add(bits);
-    const pts = [...PARK.path, ...galleryPath(this.lanes.length)].map(([x, z]) => new THREE.Vector3(x, 0.06, z));
+    // tpl: the path, its rails and lamps, and the platform, shared with every other plot.
+    const tpl = new THREE.Group(); this.pathTemplate = tpl; bits.add(tpl);
+    const pts = PARK.path.map(([x, z]) => new THREE.Vector3(x, 0.06, z));
     this.curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
     this.pathLen = this.curve.getLength();
     this.pathPts = this.curve.getSpacedPoints(700);
     this.spotS = PARK.spots.map(([x, z]) => this.nearestS(x, z));
-    this.galleryS = this.lanes.map((_, i) => this.nearestS(LANE.walkX, laneZ(i) + 5));
     // Path surface: a ribbon that follows the curve.
     const W = 1.7, pos = [], idx = [];
     this.pathPts.forEach((p, i) => {
@@ -230,34 +249,37 @@ export class World {
     });
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeVertexNormals();
     const ribbon = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: (ENV_LOOK[this.env] || {}).path || PALETTE.path, side: THREE.DoubleSide, roughness: 1 })); ribbon.receiveShadow = true;
-    bits.add(ribbon); this.pathMesh = ribbon;
+    ribbon.name = 'ribbon'; tpl.add(ribbon); this.pathMesh = ribbon;
     // Queue rails on both edges, and lamp posts, like a theme-park line.
     for (const [side, color] of [[1, 0x9be3a0], [-1, 0x7ab8ff]]) {
       const edge = this.pathPts.map((p, i) => { const n = this.normalAt(i / 700 * this.pathLen); return new THREE.Vector3(p.x + n.x * W * side, 0.75, p.z + n.z * W * side); });
       const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(edge), 500, 0.1, 6, false), lambert(color));
-      tube.castShadow = true; bits.add(tube);
+      tube.castShadow = true; tpl.add(tube); this.railEdges = this.railEdges || []; this.railEdges.push(edge.map(p => [p.x, p.z]));
     }
     const postMat = lambert(0x3d3a6b), bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff1c2, emissive: 0xffc21a, emissiveIntensity: 0.35, roughness: 0.5 });
     const postGeo = new THREE.CylinderGeometry(0.06, 0.08, 0.9, 6), bulbGeo = new THREE.IcosahedronGeometry(0.16, 1);
     for (let s = 1; s < this.pathLen - 4; s += 4) {
-      if ([...this.spotS, ...this.galleryS].some(v => Math.abs(v - s) < 3.5)) continue;
+      if (this.spotS.some(v => Math.abs(v - s) < 3.5)) continue;
       const p = this.curve.getPointAt(s / this.pathLen), n = this.normalAt(s);
       for (const side of [1, -1]) {
         const post = new THREE.Mesh(postGeo, postMat); post.position.set(p.x + n.x * W * side, 0.45, p.z + n.z * W * side);
         const bulb = new THREE.Mesh(bulbGeo, bulbMat); bulb.position.set(post.position.x, 1.0, post.position.z);
-        bits.add(post, bulb);
+        tpl.add(post, bulb);
       }
     }
     // Boarding platform beside the lift hill, with steps down to the end of the path.
     const deck = rb(9, LIFT.y - 0.2, 3.6, 0xf3f0ff, -5, (LIFT.y - 0.2) / 2, 2.4, 0.2);
     const edgeStripe = rb(9, 0.08, 0.3, 0xffd23a, -5, LIFT.y - 0.17, 0.75, 0.03);
-    bits.add(deck, edgeStripe);
-    for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; bits.add(rb(2.4, h, 0.7, 0xe2dcf5, -4.5, h / 2, 4.55 + (2 - k) * 0.7, Math.min(0.1, h * 0.3))); }
-    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.9); bits.add(sign);
+    tpl.add(deck, edgeStripe);
+    for (let k = 0; k < 3; k++) { const h = (LIFT.y - 0.2) * (k + 1) / 4; tpl.add(rb(2.4, h, 0.7, 0xe2dcf5, -4.5, h / 2, 4.55 + (2 - k) * 0.7, Math.min(0.1, h * 0.3))); }
+    const sign = this.textSprite('Platform', '#2FA37A'); sign.position.set(-5, 4.6, 3.9); tpl.add(sign);
     // Theme-park dressing along the path, plus a Ferris wheel and a carousel in the distance.
     const dressed = dressPark(this, W); bits.add(dressed.group); this.landmarks = dressed.landmarks; this.scene.add(dressed.landmarks); this.spinners = dressed.spinners;
   }
 
+  // Distance along your path. Setting it puts you on the path at that point.
+  get walkS() { return this._walkS ?? 0; }
+  set walkS(v) { this._walkS = v; if (this.curve && this.walkPos) this.walkPos.copy(this.pathPoint(v)).setY(0); }
   nearestS(x, z) {
     let best = 0, min = Infinity;
     this.pathPts.forEach((p, i) => { const d = (p.x - x) ** 2 + (p.z - z) ** 2; if (d < min) { min = d; best = i; } });
@@ -306,10 +328,10 @@ export class World {
 
   // Walk from the end of the path, up the platform steps and into the car. Calls done() when seated.
   // Fly from where you stand to distance s along the path (used by the route map).
-  fly(s, done) {
-    const from = this.pathPoint(this.walkS).setY(0), to = this.pathPoint(s).setY(0), dist = from.distanceTo(to);
-    if (dist < 0.5) { this.walkS = s; this.walkTarget = null; done && done(); return; }
-    this.flight = { t: 0, s, from, to, done, h: Math.min(9, 2.5 + dist * 0.12), dur: this.reducedMotion ? 0.5 : Math.min(2.6, 1.2 + dist * 0.025) };
+  fly(s, done, point) {
+    const from = this.walkPos.clone().setY(0), to = (point ? point.clone() : this.pathPoint(s)).setY(0), dist = from.distanceTo(to);
+    if (dist < 0.5) { if (point) this.walkPos.copy(to); else this.walkS = s; this.walkTarget = null; done && done(); return; }
+    this.flight = { t: 0, s, point: !!point, from, to, done, h: Math.min(9, 2.5 + dist * 0.12), dur: this.reducedMotion ? 0.5 : Math.min(2.6, 1.2 + dist * 0.025) };
   }
   board(done) { this.boarding = { t: 0, done, from: this.walker.position.clone() }; }
 
@@ -323,7 +345,7 @@ export class World {
     if (this.walker) this.scene.remove(this.walker);
     this.rider = buildAvatar(look); this.rider.position.set(-0.2, 0.55, 0); this.rider.rotation.y = Math.PI / 2; this.rider.scale.setScalar(0.85);
     this.car.add(this.rider);
-    this.walker = buildAvatar(look); this.walker.position.copy(this.pathPoint(this.walkS)).setY(0); this.scene.add(this.walker);
+    this.walker = buildAvatar(look); this.walker.position.copy(this.walkPos).setY(0); this.scene.add(this.walker);
   }
 
   // Rebuild everything that depends on the song.
@@ -382,26 +404,60 @@ export class World {
     }
   }
 
-  // My coasters behind yours. songs: [{ key, title, song }]. Rebuilds only when something changed.
-  setGallery(songs) {
-    const key = songs.map(x => x.key).join('|');
-    if (key === this.galleryKey) return; this.galleryKey = key;
-    const resized = songs.length !== this.lanes.length;
-    this.lanes = songs.map(x => ({ env: ENV_LOOK[x.song.env] ? x.song.env : 'meadow', song: x.song, title: x.title }));
-    if (resized) {
-      const wp = this.walker && this.walker.position.clone();
-      this.shapeTerrain(); this.buildPark();
-      if (wp && !this.flight) this.walkS = Math.min(this.pathLen, this.nearestS(wp.x, wp.z));
-      if (this.walkTarget !== null) this.walkTarget = Math.min(this.walkTarget, this.pathLen);
+  // The other plots. zones: [{ plot, key, title, song }]; activePlot: the plot of the coaster you are building.
+  // When you start building another plot, everything shifts so that plot sits at the origin; you and the camera
+  // shift with it, so nothing seems to move.
+  setPark(zones, activePlot) {
+    const key = activePlot + '#' + zones.map(x => x.plot + ':' + x.key).join('|') + '#' + (this.song ? totalBeats(this.song) : 0) + this.env;
+    if (key === this.parkKey) return; this.parkKey = key;
+    const A = PLOTS[activePlot] || PLOTS[0];
+    if (this.activePlot !== undefined && this.activePlot !== activePlot) {
+      const old = PLOTS[this.activePlot], d = new THREE.Vector3(old[0] - A[0], 0, old[1] - A[1]);
+      for (const v of [this.walkPos, this.camPos, this.camLook]) v.add(d);
+      if (this.flight) { this.flight.from.add(d); this.flight.to.add(d); }
     }
-    this.paintGround();
-    if (this.gallery) { disposeGroup(this.gallery); this.scene.remove(this.gallery); }
-    this.gallery = new THREE.Group(); this.scene.add(this.gallery);
-    this.lanes.forEach((l, i) => this.gallery.add(this.laneGroup(l, i)));
+    this.activePlot = activePlot;
+    this.zones = zones.map(x => {
+      const off = new THREE.Vector3((PLOTS[x.plot] || PLOTS[0])[0] - A[0], 0, (PLOTS[x.plot] || PLOTS[0])[1] - A[1]), r = plotRect(x.song);
+      return { ...x, env: ENV_LOOK[x.song.env] ? x.song.env : 'meadow', off, rect: { x0: r.x0 + off.x, x1: r.x1 + off.x, z0: r.z0 + off.z, z1: r.z1 + off.z } };
+    });
+    // The Ferris wheel and the carousel stay where they were built, beside the first plot.
+    if (this.landmarks) this.landmarks.position.set(PLOTS[0][0] - A[0], 0, PLOTS[0][1] - A[1]);
+    this.setRides(Math.min(RIDES.length, 1 + zones.length + 1));
+    this.shapeTerrain(); this.paintGround(); this.buildZones(); this.buildFences();
   }
-  // One saved coaster, standing still in its lane: track, voice tracks, the park beside it, lift, platforms and a name sign.
-  laneGroup(lane, i) {
-    const { song, env } = lane, g = new THREE.Group(); g.position.z = laneZ(i);
+  // The rides between the plots: the first n of RIDES.
+  setRides(n) {
+    if (this.rides && this.rides.length === n) return;
+    for (const r of this.rides || []) this.landmarks.remove(r.obj);
+    this.rides = RIDES.slice(0, n).map(def => {
+      const obj = def.make(); obj.position.set(def.at[0], 0, def.at[1]); if (def.turn) obj.rotation.y = def.turn;
+      this.landmarks.add(obj); return { ...def, obj };
+    });
+  }
+  ride(id) { return (this.rides || []).find(r => r.id === id)?.obj; }
+  // The ride you are standing beside, if any.
+  rideNear() {
+    const w = this.walkPos, o = this.landmarks.position; let best = null;
+    for (const r of this.rides || []) { const d = Math.hypot(r.at[0] + o.x - w.x, r.at[1] + o.z - w.z); if (d < 12 && (!best || d < best.d)) best = { ...r, d }; }
+    return best;
+  }
+  buildZones() {
+    if (this.zoneGroup) { disposeGroup(this.zoneGroup); this.scene.remove(this.zoneGroup); }
+    this.zoneGroup = new THREE.Group(); this.scene.add(this.zoneGroup);
+    for (const z of this.zones) this.zoneGroup.add(this.staticZone(z));
+  }
+  // Fences you cannot walk through (but can jump over): both rails of every path.
+  buildFences() {
+    this.fences = [];
+    for (const off of [new THREE.Vector3(), ...this.zones.map(z => z.off)]) for (const edge of this.railEdges || []) {
+      for (let i = 0; i < edge.length - 1; i += 2) { const a = edge[i], b = edge[Math.min(edge.length - 1, i + 2)]; this.fences.push([a[0] + off.x, a[1] + off.z, b[0] + off.x, b[1] + off.z]); }
+    }
+  }
+  // Another coaster's plot, standing still: its track, voice tracks, the park beside it, its path of stations,
+  // lift, platforms and a name sign at the entrance.
+  staticZone(zone) {
+    const { song, env } = zone, g = new THREE.Group(); g.position.copy(zone.off);
     g.add(buildTrack(song, { tunnels: true, env }));
     for (const voice of VOICE_IDS) { const vt = buildVoiceTrack(song, voice); if (vt) g.add(vt); }
     const spots = [[2, 7.5], [1, -11], [3, 10.5], [0.5, -14], [2.5, 13.5]];
@@ -419,10 +475,54 @@ export class World {
     const len = totalBeats(song), x0 = len * BEAT_LEN, y0 = heightAt(song, len - 0.001), yP = LIFT.y + 0.25, run = [];
     for (let k = 0; k <= 40; k++) { const u = k / 40 * EXIT.end, e = Math.min(1, u / EXIT.run); run.push(new THREE.Vector3(x0 + u, y0 + (yP - y0) * e * e * (3 - 2 * e), 0)); }
     g.add(...railSet(run));
-    for (const [x, w] of [[-5, 9], [x0 + EXIT.stop, 9]]) g.add(rb(w, LIFT.y - 0.2, 3.6, 0xf3f0ff, x, (LIFT.y - 0.2) / 2, 2.4, 0.2), rb(w, 0.08, 0.3, 0xffd23a, x, LIFT.y - 0.17, 0.75, 0.03));
-    const car = buildCar(); car.position.set(LIFT.x0 + 1, LIFT.y + 0.4, 0); g.add(car);
-    const sign = this.textSprite(lane.title, '#7A5CC8'); sign.position.set(-5, 4.6, 3.9); g.add(sign);
+    g.add(rb(9, LIFT.y - 0.2, 3.6, 0xf3f0ff, x0 + EXIT.stop, (LIFT.y - 0.2) / 2, 2.4, 0.2), rb(9, 0.08, 0.3, 0xffd23a, x0 + EXIT.stop, LIFT.y - 0.17, 0.75, 0.03));
+    const car = buildCar(); car.position.set(LIFT.x0 + 0.2, LIFT.y + 0.4, 0); g.add(car);
+    // Its own path of stations, platform and booths, like yours.
+    if (this.pathTemplate) {
+      const p = this.pathTemplate.clone(); const rib = p.getObjectByName('ribbon');
+      if (rib) rib.material = new THREE.MeshStandardMaterial({ color: (ENV_LOOK[env] || ENV_LOOK.meadow).path, side: THREE.DoubleSide, roughness: 1 });
+      g.add(p);
+    }
+    if (this.boothSpec) { const bg = new THREE.Group(); this.makeBooths(this.boothSpec, bg); g.add(bg); }
+    const sign = this.textSprite(zone.title, '#7A5CC8', 1.6); sign.position.set(PARK.path[0][0] + 2, 6.5, PARK.path[0][1] + 3); g.add(sign);
     return g;
+  }
+  // Stations near you, in any plot: { zone: -1 for yours or the index of another plot, i: station index, d }.
+  stopNear(max = 3.2) {
+    const w = this.walkPos; let best = null;
+    const offs = [new THREE.Vector3(), ...this.zones.map(z => z.off)];
+    offs.forEach((o, k) => this.spotS.forEach((s, i) => {
+      const p = this.pathPoint(s), d = Math.hypot(p.x + o.x - w.x, p.z + o.z - w.z);
+      if (d < max && (!best || d < best.d)) best = { zone: k - 1, i, d };
+    }));
+    return best;
+  }
+  // Which plot you are standing in (or nearest to): -1 for yours.
+  zoneAtWalker() {
+    let best = -1, bd = rectDist(plotRect(this.song || { bars: 8 }), this.walkPos.x, this.walkPos.z);
+    this.zones.forEach((z, k) => { const d = rectDist(z.rect, this.walkPos.x, this.walkPos.z); if (d < bd) { bd = d; best = k; } });
+    return best;
+  }
+  stopPoint(zone, i) { const p = this.pathPoint(this.spotS[i]); if (zone >= 0) p.add(this.zones[zone].off); return p.setY(0); }
+  onPath(max = 2.4) { let md = Infinity; for (const p of this.pathPts) md = Math.min(md, (p.x - this.walkPos.x) ** 2 + (p.z - this.walkPos.z) ** 2); return md < max * max; }
+  jump() { if (this.jumpY > 0.001 || this.boarding || this.seated || this.flight || this.mode !== 'hub') return false; this.vy = 6.6; this.jumpY = 0.001; return true; }
+  // Free walking: you can go anywhere, but the path rails stop you unless you jump over them.
+  moveFree(dt) {
+    const d = this.moveDir; if (!d) return 0;
+    const w = this.walkPos, sp = 7.5 * dt, nx = w.x + d.x * sp, nz = w.z + d.z * sp;
+    const blocked = (ax, az, bx, bz) => {
+      if (this.jumpY > 0.55) return false;
+      for (const f of this.fences || []) {
+        if (Math.max(f[0], f[2]) < Math.min(ax, bx) - 0.5 || Math.min(f[0], f[2]) > Math.max(ax, bx) + 0.5 || Math.max(f[1], f[3]) < Math.min(az, bz) - 0.5 || Math.min(f[1], f[3]) > Math.max(az, bz) + 0.5) continue;
+        if (segHit(ax, az, bx, bz, f[0], f[1], f[2], f[3])) return true;
+      }
+      return false;
+    };
+    if (!blocked(w.x, w.z, nx, nz)) { w.x = nx; w.z = nz; }
+    else if (!blocked(w.x, w.z, nx, w.z)) w.x = nx;
+    else if (!blocked(w.x, w.z, w.x, nz)) w.z = nz;
+    if (this.walker) this.walker.rotation.y = Math.atan2(d.x, d.z);
+    return 1;
   }
 
   // Starry night, Fast & Slow: a big star that twinkles once on every beat (a glint of light, not a lamp switching on).
@@ -487,7 +587,11 @@ export class World {
 
   setBooths(stations) {
     disposeGroup(this.booths); this.park.remove(this.booths); this.booths = new THREE.Group(); this.park.add(this.booths);
-    this.boothList = stations.map((st, i) => {
+    this.boothSpec = stations; this.boothList = this.makeBooths(stations, this.booths);
+    if (this.zones.length) this.buildZones();
+  }
+  makeBooths(stations, into) {
+    return stations.map((st, i) => {
       const s = this.spotS[i]; st = { ...st, s };
       if (st.id === 'platform') return st; // the platform is built into the park
       const p = this.pathPoint(s), n = this.normalAt(s);
@@ -502,7 +606,7 @@ export class World {
       for (const x of [-2.2, 2.2]) { const f = pennant(FLAG[(i * 2 + (x > 0 ? 1 : 0)) % FLAG.length]); f.position.set(x, 4.2, -1.5); g.add(f); }
       if (!st.open) { const gate = rb(4, 0.25, 0.25, 0x3d3a6b, 0, 1.1, 1.5, 0.1); g.add(gate); }
       if (st.done) { const star = this.textSprite('✓ Done', '#2FA37A', 0.6); star.position.set(0, 2.2, 1.6); g.add(star); }
-      this.booths.add(g); return { ...st, group: g };
+      into.add(g); return { ...st, group: g };
     });
   }
 
@@ -581,7 +685,7 @@ export class World {
     }
     // The Milky Way brightens in loud bars and fades in soft ones.
     // The sky follows the place you are looking at: in the park, the lane you stand beside; elsewhere, your coaster's.
-    const focusEnv = this.mode === 'hub' && this.walker ? this.envAtZ(this.walker.position.z + this.hubView.pan.z) : this.env;
+    const focusEnv = this.mode === 'hub' ? this.envAt(this.walkPos.x + this.hubView.pan.x, this.walkPos.z + this.hubView.pan.z) : this.env;
     this.blendSky(ENV_LOOK[focusEnv] || ENV_LOOK.meadow, this.reducedMotion ? 1 : Math.min(1, dt * 1.2));
     { const lv = this.env === 'stars' && this.mode !== 'hub' ? this.song.dyn?.[Math.floor(b / BEATS_PER_BAR)] || 2 : 2, target = [0.3, 0.3, 0.55, 1][lv] * (this.skyStars ?? 0); this.milkyWay.material.opacity += (target - this.milkyWay.material.opacity) * Math.min(1, dt * 3); }
     // Beat station lamps: each one lights when its clap sounds.
@@ -611,7 +715,7 @@ export class World {
         this.walker.position.copy(pos);
         u.armL.position.set(-0.26, 1.78, 0); u.armR.position.set(0.26, 1.78, 0); u.armL.rotation.x = u.armR.rotation.x = 0;
         if (f.t >= 1) {
-          this.flight = null; this.walkS = f.s; this.walkTarget = null;
+          this.flight = null; if (f.point) this.walkPos.copy(f.to); else this.walkS = f.s; this.walkTarget = null;
           u.armL.position.set(-0.37, 0.72, 0); u.armR.position.set(0.37, 0.72, 0);
           f.done && f.done();
         }
@@ -640,8 +744,10 @@ export class World {
           moving = Math.min(1, Math.abs(d));
           const ahead = this.pathPoint(this.walkS + Math.sign(d) * 0.5), here = this.pathPoint(this.walkS);
           this.walker.rotation.y = Math.atan2(ahead.x - here.x, ahead.z - here.z);
-        } else if (this.mode === 'hub') { this.walker.rotation.y += (0 - this.walker.rotation.y) * Math.min(1, dt * 6); }
-        this.walker.position.copy(this.pathPoint(this.walkS)).setY(0);
+        } else if (this.mode === 'hub' && this.moveDir) moving = this.moveFree(dt);
+        // Jumping: up and back down again.
+        if (this.jumpY > 0) { this.vy -= 20 * dt; this.jumpY = Math.max(0, this.jumpY + this.vy * dt); if (!this.jumpY) this.vy = 0; }
+        this.walker.position.set(this.walkPos.x, this.jumpY, this.walkPos.z);
       }
       if (!this.flight) {
         const swing = this.reducedMotion ? 0 : Math.sin(performance.now() / 110) * 0.5 * moving;
@@ -649,13 +755,16 @@ export class World {
       }
     }
     // Walking (or flying) brings the camera back to you if you had slid it away.
-    if (this.walkTarget !== null || this.flight) this.hubView.pan.multiplyScalar(Math.max(0, 1 - dt * 4));
+    if (this.walkTarget !== null || this.flight || this.moveDir) this.hubView.pan.multiplyScalar(Math.max(0, 1 - dt * 4));
     if (!this.reducedMotion) for (const spin of this.spinners || []) spin(dt, performance.now() / 1000);
+    for (const r of this.rides || []) if (!this.reducedMotion || r.obj.userData.beat != null || r.id === 'drop') r.obj.userData.spin(dt, performance.now() / 1000);
     const bob = this.reducedMotion ? 0 : Math.sin(performance.now() / 500) * 0.12;
     {
-      // The guide floats a little ahead of you on the path.
-      const gp = this.pathPoint(Math.min(this.pathLen, this.walkS + 2.2)), n = this.normalAt(this.walkS + 2.2);
-      this.guide.position.set(gp.x + n.x * 0.6, 1.9 + bob, gp.z + n.z * 0.6);
+      // The guide floats beside you, a little to the right and ahead as the camera sees it.
+      const y = this.hubView.yaw, w = this.walkPos, gx = w.x + Math.cos(y) * 1.7 - Math.sin(y) * 1.4, gz = w.z - Math.sin(y) * 1.7 - Math.cos(y) * 1.4;
+      if (!this.guideAt) this.guideAt = new THREE.Vector3(gx, 0, gz);
+      this.guideAt.lerp(new THREE.Vector3(gx, 0, gz), this.reducedMotion ? 1 : Math.min(1, dt * 5));
+      this.guide.position.set(this.guideAt.x, 1.9 + bob + this.jumpY * 0.5, this.guideAt.z);
       if (this.boarding || this.mode !== 'hub') this.guide.position.set(-2.5, LIFT.y + 1.9 + bob, 3.4);
       if (this.flight && this.walker) this.guide.position.copy(this.walker.position).add(new THREE.Vector3(0, 2.45, 0));
     }
@@ -690,12 +799,12 @@ export class World {
     disposeGroup(old); this.guide = g; stepGuide(g, 0, true);
   }
   // Park camera: zoom, turn around you and slide across the park. resetView() goes back to the usual view.
-  zoomBy(f) { this.hubView.zoom = Math.max(0.45, Math.min(7, this.hubView.zoom * f)); }
+  zoomBy(f) { this.hubView.zoom = Math.max(0.45, Math.min(24, this.hubView.zoom * f)); } // far enough out to see the whole park
   orbitBy(dYaw, dPitch) { this.hubView.yaw += dYaw; this.hubView.pitch = Math.max(-0.2, Math.min(1.0, this.hubView.pitch + dPitch)); }
   panBy(dx, dy) {
     const y = this.hubView.yaw, k = 0.04 * this.hubView.zoom * 8;
     this.hubView.pan.x += (-dx * Math.cos(y) - dy * Math.sin(y)) * k; this.hubView.pan.z += (dx * Math.sin(y) - dy * Math.cos(y)) * k;
-    this.hubView.pan.clampLength(0, 160);
+    this.hubView.pan.clampLength(0, 420);
   }
   resetView() { this.hubView.zoom = 1; this.hubView.yaw = 0; this.hubView.pitch = 0; this.hubView.pan.set(0, 0, 0); }
   get viewChanged() { const h = this.hubView; return Math.abs(h.zoom - 1) > 0.01 || Math.abs(h.yaw) > 0.01 || Math.abs(h.pitch) > 0.01 || h.pan.lengthSq() > 0.01; }
@@ -723,6 +832,7 @@ export class World {
 
   updateCamera(dt, b, len, opts) {
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
+    if (this.mode !== 'hub') { this.scene.fog.near = 160; this.scene.fog.far = 820; }
     if (this.mode === 'portrait' && this.walker) {
       const w = this.walker.position; pos.set(w.x + 0.6, 2.2, w.z + 5.5); look.set(w.x + 0.6, 1.1, w.z);
     } else if (this.mode === 'hub' && this.overview) {
@@ -731,12 +841,14 @@ export class World {
       const span = len * BEAT_LEN, cx = span / 2 - 4;
       pos.set(cx, 30 + span * 0.12, 74 + span * 0.25); look.set(cx, 2, 10);
     } else if (this.mode === 'hub') {
-      const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding || this.flight ? this.walker.position.y * (this.flight ? 0.5 : 1) : 0) : this.pathPoint(this.walkS);
+      const w = this.seated ? this.car.position.clone().setY(0) : this.walker ? this.walker.position.clone().setY(this.boarding || this.flight ? this.walker.position.y * (this.flight ? 0.5 : 1) : 0) : this.walkPos.clone();
       // Default: behind and above you. Zoom, turn and slide come from hubView (mouse, touch, keys or the view buttons).
       const h = this.hubView, base = Math.hypot(6.5, 21), el = Math.max(0.08, Math.min(1.35, Math.atan2(6.5, 21) + h.pitch));
       const d = base * h.zoom;
       look.set(w.x + 2 + h.pan.x, 2.5 + w.y, w.z - 6 + h.pan.z);
       pos.set(look.x + Math.sin(h.yaw) * Math.cos(el) * d, look.y + Math.sin(el) * d, look.z + Math.cos(h.yaw) * Math.cos(el) * d);
+      // Pulled far back, the haze moves back too, so the whole park stays clear.
+      this.scene.fog.near = 160 + d; this.scene.fog.far = 820 + d * 1.5;
     } else if (this.mode === 'side') {
       const dist = 42, halfW = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * dist * this.camera.aspect;
       const span = len * BEAT_LEN;
@@ -814,4 +926,10 @@ function awning(w, d, color, x, y, z) {
     seg.rotation.z = Math.PI / 2; g.add(seg);
   }
   g.scale.set(1, 0.55, 1); g.position.set(x, y - r * 0.55, z); return g;
+}
+
+// Do segments a-b and c-d cross?
+function segHit(ax, az, bx, bz, cx, cz, dx, dz) {
+  const o = (px, pz, qx, qz, rx, rz) => Math.sign((qx - px) * (rz - pz) - (qz - pz) * (rx - px));
+  return o(ax, az, bx, bz, cx, cz) !== o(ax, az, bx, bz, dx, dz) && o(cx, cz, dx, dz, ax, az) !== o(cx, cz, dx, dz, bx, bz);
 }

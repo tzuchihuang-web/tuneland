@@ -81,7 +81,8 @@ function ferrisWheel() {
     wheel.add(cab); cabins.push(cab);
   }
   B(g, 1.2, 1.2, 4, 0x1b1540, 0, R + 3, 0);
-  g.userData.spin = dt => { wheel.rotation.z += dt * 0.06; for (const c of cabins) c.rotation.z = -wheel.rotation.z; };
+  // rate speeds it up (the High or Low game turns it a step for every right answer).
+  g.userData.rate = 1; g.userData.spin = dt => { wheel.rotation.z += dt * 0.06 * g.userData.rate; for (const c of cabins) c.rotation.z = -wheel.rotation.z; };
   return g;
 }
 function carousel() {
@@ -98,7 +99,12 @@ function carousel() {
     B(body, 0.6, 0.7, 1.6, FLAG[k % FLAG.length], 0, 2.2, 0); B(body, 0.5, 0.8, 0.5, FLAG[k % FLAG.length], 0, 2.7, 0.8);
     top.add(h); horses.push(body);
   }
-  g.userData.spin = (dt, t) => { top.rotation.y += dt * 0.25; horses.forEach((b, k) => { b.position.y = Math.sin(t * 2 + k) * 0.35; }); };
+  // rate: turns per beat follow the Carousel game's tempo; beat (when set) makes the horses bob on every beat.
+  g.userData.rate = 1;
+  g.userData.spin = (dt, t) => {
+    top.rotation.y += dt * 0.25 * g.userData.rate;
+    const bt = g.userData.beat; horses.forEach((b, k) => { b.position.y = bt != null ? Math.abs(Math.sin(Math.PI * (bt + k / 2))) * 0.5 - 0.15 : Math.sin(t * 2 + k) * 0.35; });
+  };
   return g;
 }
 // world: the World instance (path curve, booth spots, text sprites). Returns { group, landmarks, spinners }.
@@ -138,10 +144,69 @@ export function dressPark(world, W) {
       const item = ds < 0 ? bench() : bin(); item.position.set(x, 0, z); face(item, n.clone().multiplyScalar(-side)); group.add(item);
     }
   });
-  // Landmarks far enough away to be seen from the park and from the ride.
-  const fw = ferrisWheel(); fw.position.set(98, 0, 82); fw.rotation.y = -0.5; landmarks.add(fw); spinners.push(fw.userData.spin);
-  const cr = carousel(); cr.position.set(-26, 0, 48); landmarks.add(cr); spinners.push(cr.userData.spin);
   return { group, landmarks, spinners };
 }
 
+// A drop tower: the seat ring rides up the column (lift 0..1) and drops back down.
+function dropTower() {
+  const g = new THREE.Group();
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 26, 10), mat(0xfffdf6)); col.position.y = 13; col.castShadow = true; g.add(col);
+  for (let k = 0; k < 6; k++) B(g, 2.4, 0.3, 2.4, FLAG[k], 0, 3 + k * 4, 0, false);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(2.2, 2.4, 10), mat(0xe4505d)); cap.position.y = 27.2; g.add(cap);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4, 0.6, 12), mat(0xe2dcf5)); base.position.y = 0.3; base.receiveShadow = true; g.add(base);
+  const ring = new THREE.Group(); g.add(ring);
+  const r = new THREE.Mesh(new THREE.TorusGeometry(2, 0.45, 6, 16), mat(0x4b78db)); r.rotation.x = Math.PI / 2; ring.add(r);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; B(ring, 0.8, 0.9, 0.8, FLAG[k], Math.cos(a) * 2.5, -0.3, Math.sin(a) * 2.5); }
+  g.userData.lift = 0; let y = 1.5;
+  g.userData.spin = dt => {
+    const target = 1.5 + g.userData.lift * 22; y += (target - y) * Math.min(1, dt * (target < y ? 9 : 2.5));
+    ring.position.y = y; ring.rotation.y += dt * 0.3;
+  };
+  return g;
+}
+// Spinning teacups on a turntable. rate spins them faster.
+function teacups() {
+  const g = new THREE.Group(), table = new THREE.Group(); g.add(table);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(8, 8.3, 0.5, 18), mat(0xfff6e8)); base.position.y = 0.25; base.receiveShadow = true; g.add(base);
+  const cups = [];
+  for (let k = 0; k < 5; k++) {
+    const a = k / 5 * Math.PI * 2, cup = new THREE.Group(); cup.position.set(Math.cos(a) * 5, 0.5, Math.sin(a) * 5);
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.0, 1.3, 12, 1, true), smat(FLAG[k], { side: THREE.DoubleSide })); bowl.position.y = 0.9; bowl.castShadow = true; cup.add(bowl);
+    const saucer = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.7, 0.2, 14), mat(0xffffff)); saucer.position.y = 0.2; cup.add(saucer);
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.14, 6, 10, Math.PI), mat(FLAG[k])); handle.position.set(1.55, 1, 0); handle.rotation.z = -Math.PI / 2; cup.add(handle);
+    table.add(cup); cups.push(cup);
+  }
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 2.4, 10), mat(0xff8fc7)); hub.position.y = 1.4; g.add(hub);
+  g.userData.rate = 1;
+  g.userData.spin = dt => { table.rotation.y += dt * 0.3 * g.userData.rate; cups.forEach((c, k) => { c.rotation.y += dt * (0.8 + k * 0.15) * g.userData.rate; }); };
+  return g;
+}
+// A swing ride: chairs on chains from a spinning crown; they fly outward as it speeds up.
+function swingRide() {
+  const g = new THREE.Group();
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 12, 10), mat(0xfffdf6)); mast.position.y = 6; mast.castShadow = true; g.add(mast);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(4, 4.4, 0.6, 14), mat(0xe2dcf5)); base.position.y = 0.3; g.add(base);
+  const crown = new THREE.Group(); crown.position.y = 11.5; g.add(crown);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(4.2, 2.6, 14), mat(0x2fa37a)); roof.position.y = 1.2; crown.add(roof);
+  const arms = [];
+  for (let k = 0; k < 10; k++) {
+    const a = k / 10 * Math.PI * 2, arm = new THREE.Group(); arm.position.set(Math.cos(a) * 3.6, 0, Math.sin(a) * 3.6); arm.rotation.y = -a; crown.add(arm);
+    const swing = new THREE.Group(); arm.add(swing);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 5, 4), mat(0x3d3a6b)); chain.position.y = -2.5; swing.add(chain);
+    B(swing, 0.8, 0.25, 0.8, FLAG[k % FLAG.length], 0, -5.1, 0, false);
+    arms.push(swing);
+  }
+  g.userData.rate = 1;
+  g.userData.spin = dt => { crown.rotation.y += dt * 0.5 * g.userData.rate; const tilt = Math.min(0.9, 0.25 * g.userData.rate); for (const s of arms) s.rotation.x += (tilt - s.rotation.x) * Math.min(1, dt * 2); };
+  return g;
+}
+// The rides of the park, in the order they open: two to start with, one more for every extra coaster you build.
+// Positions are on the open ground beside the first plot (between the plots).
+export const RIDES = [
+  { id: 'carousel', name: 'Carousel', at: [-26, 48], make: carousel },
+  { id: 'ferris', name: 'Ferris wheel', at: [98, 84], turn: -0.5, make: ferrisWheel },
+  { id: 'drop', name: 'Drop tower', at: [30, 90], make: dropTower },
+  { id: 'teacups', name: 'Teacups', at: [-78, 88], make: teacups },
+  { id: 'swing', name: 'Swing ride', at: [170, 92], make: swingRide },
+];
 export { pennant, FLAG };
