@@ -77,12 +77,20 @@ function ferrisWheel() {
   const cabins = [];
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2, cab = new THREE.Group(); cab.position.set(Math.cos(a) * R, Math.sin(a) * R, 1.2);
-    B(cab, 1.8, 1.6, 1.6, FLAG[k % FLAG.length], 0, -1.2, 0); cab.children[cab.children.length - 1].geometry = roundBox(1.8, 1.6, 1.6, 0.45); B(cab, 2, 0.2, 1.8, 0xffffff, 0, -0.35, 0);
+    B(cab, 1.8, 1.6, 1.6, k === 0 ? 0xffd23a : [0xe4505d, 0x2fa37a, 0x4b78db, 0x9b6bd6, 0xff8fc7][k % 5], 0, -1.2, 0); if (k === 0) cab.scale.setScalar(1.3); cab.children[cab.children.length - 1].geometry = roundBox(1.8, 1.6, 1.6, 0.45); B(cab, 2, 0.2, 1.8, 0xffffff, 0, -0.35, 0);
+    if (k === 0) { const star = B(cab, 0.5, 0.5, 0.5, 0xffffff, 0, 0.3, 0, false); star.rotation.z = Math.PI / 4; cab.userData.star = star; cab.visible = true; }
     wheel.add(cab); cabins.push(cab);
   }
+  g.userData.myCabin = cabins[0];
   B(g, 1.2, 1.2, 4, 0x1b1540, 0, R + 3, 0);
   // rate speeds it up (the High or Low game turns it a step for every right answer).
-  g.userData.rate = 1; g.userData.spin = dt => { wheel.rotation.z += dt * 0.06 * g.userData.rate; for (const c of cabins) c.rotation.z = -wheel.rotation.z; };
+  // target (an angle, or null to turn slowly): the Ferris wheel game turns your gold cabin to the height of a note.
+  g.userData.rate = 1; g.userData.target = null; g.userData.angle = () => wheel.rotation.z;
+  g.userData.spin = dt => {
+    const t = g.userData.target;
+    if (t == null) wheel.rotation.z += dt * 0.06 * g.userData.rate; else wheel.rotation.z += (t - wheel.rotation.z) * Math.min(1, dt * 2.2);
+    for (const c of cabins) c.rotation.z = -wheel.rotation.z;
+  };
   return g;
 }
 function carousel() {
@@ -103,7 +111,13 @@ function carousel() {
   g.userData.rate = 1;
   g.userData.spin = (dt, t) => {
     top.rotation.y += dt * 0.25 * g.userData.rate;
-    const bt = g.userData.beat; horses.forEach((b, k) => { b.position.y = bt != null ? Math.abs(Math.sin(Math.PI * (bt + k / 2))) * 0.5 - 0.15 : Math.sin(t * 2 + k) * 0.35; });
+    // On the music, horses rise on every beat and highest on the first beat of each bar (meter: beats in a bar).
+    const bt = g.userData.beat, m = g.userData.meter || 4;
+    horses.forEach((b, k) => {
+      if (bt == null) { b.position.y = Math.sin(t * 2 + k) * 0.35; return; }
+      const bb = Math.max(0, bt + (k % 2) * 0.5), strong = Math.floor(bb) % m === 0;
+      b.position.y = Math.abs(Math.sin(Math.PI * bb)) * (strong ? 0.9 : 0.35) - 0.15;
+    });
   };
   return g;
 }
@@ -177,8 +191,12 @@ function teacups() {
     table.add(cup); cups.push(cup);
   }
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.4, 2.4, 10), mat(0xff8fc7)); hub.position.y = 1.4; g.add(hub);
-  g.userData.rate = 1;
-  g.userData.spin = dt => { table.rotation.y += dt * 0.3 * g.userData.rate; cups.forEach((c, k) => { c.rotation.y += dt * (0.8 + k * 0.15) * g.userData.rate; }); };
+  // boost[k]: the Teacups game spins one cup fast when its chord plays.
+  g.userData.rate = 1; g.userData.boost = [0, 0, 0, 0, 0];
+  g.userData.spin = dt => {
+    table.rotation.y += dt * 0.3 * g.userData.rate;
+    cups.forEach((c, k) => { const b = g.userData.boost[k] || 0; c.rotation.y += dt * ((0.8 + k * 0.15) * g.userData.rate + b * 7); c.position.y = 0.5 + b * 0.35; });
+  };
   return g;
 }
 // A swing ride: chairs on chains from a spinning crown; they fly outward as it speeds up.
@@ -197,11 +215,16 @@ function swingRide() {
     arms.push(swing);
   }
   g.userData.rate = 1;
-  g.userData.spin = dt => { crown.rotation.y += dt * 0.5 * g.userData.rate; const tilt = Math.min(0.9, 0.25 * g.userData.rate); for (const s of arms) s.rotation.x += (tilt - s.rotation.x) * Math.min(1, dt * 2); };
+  // out (0 to 1, or null): in the Swing ride game, the louder the music, the faster it turns and the further the chairs fly.
+  g.userData.out = null;
+  g.userData.spin = dt => {
+    const o = g.userData.out, speed = o == null ? 0.5 * g.userData.rate : 0.35 + o * 1.5, tilt = o == null ? Math.min(0.9, 0.25 * g.userData.rate) : 0.12 + o * 0.85;
+    crown.rotation.y += dt * speed; for (const s of arms) s.rotation.x += (tilt - s.rotation.x) * Math.min(1, dt * 2);
+  };
   return g;
 }
 // The rides of the park, in the order they open: two to start with, one more for every extra coaster you build.
-// Positions are on the open ground beside the first plot (between the plots).
+// Where they stand is worked out by the park plan (world.js), on the plaza between the plots.
 export const RIDES = [
   { id: 'carousel', name: 'Carousel', at: [-26, 48], make: carousel },
   { id: 'ferris', name: 'Ferris wheel', at: [98, 84], turn: -0.5, make: ferrisWheel },

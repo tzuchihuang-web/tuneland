@@ -1,5 +1,5 @@
 // Tuneland app: screens, the talking guide, stations, ride and sharing.
-import { World, PLOTS } from './world.js';
+import { World, MAX_PLOTS } from './world.js';
 import { startGame, GAME_INFO } from './minigames.js';
 import { engine } from './audio.js';
 import { renderGrid, beatLabel, lengthWords } from './grid.js';
@@ -65,7 +65,11 @@ let gameOn = false; // a ride's mini game has its own music, so the park music w
 function syncMusic() { engine.setParkLevels(parkLevel('musicVol') / 100, parkLevel('crowdVol') / 100); engine.setMusic(!gameOn && ['hub', 'setup'].includes(screen)); }
 function playRide(id) {
   gameOn = true; syncMusic(); $('bubble').hidden = true;
-  startGame(id, { engine, world, dialog, announce, $, onEnd: () => { gameOn = false; syncMusic(); lastNear = undefined; } });
+  const view = { ...world.hubView, pan: world.hubView.pan.clone() }; world.frameRide(id);
+  startGame(id, { engine, world, dialog, announce, $, onEnd: () => {
+    gameOn = false; syncMusic(); lastNear = undefined; Object.assign(world.hubView, view); syncViewBtns();
+    if (screen === 'hub') $('bubble').hidden = false;
+  } });
 }
 let toastTimer;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3400); }
@@ -98,7 +102,7 @@ function refreshWorldSong(song = P.song, share = false) { world.showTunnels = sh
 function ensurePlots() {
   const used = new Set(), take = () => { let k = 0; while (used.has(k)) k++; used.add(k); return k; };
   const linked = P.song.saved ? P.coasters.find(c => c.saved === P.song.saved) : null;
-  const oldestFirst = [...P.coasters].reverse(), ok = v => Number.isInteger(v) && v >= 0 && v < PLOTS.length && !used.has(v);
+  const oldestFirst = [...P.coasters].reverse(), ok = v => Number.isInteger(v) && v >= 0 && v < MAX_PLOTS && !used.has(v);
   for (const c of oldestFirst) { if (ok(c.plot)) used.add(c.plot); else c.plot = undefined; }
   if (!linked) { if (ok(P.song.plot)) used.add(P.song.plot); else P.song.plot = take(); }
   for (const c of oldestFirst) if (c.plot === undefined) c.plot = take();
@@ -376,9 +380,12 @@ function heldWalkDir() {
   return { x: dx / l, z: dz / l };
 }
 const isField = t => t.matches('input, textarea, select, [contenteditable]');
+let shiftHeld = false;
 document.addEventListener('keydown', e => {
+  shiftHeld = e.shiftKey;
   if (screen !== 'hub' || $('dlg').open || isField(e.target)) return;
   if (WALK_KEYS[e.code]) { held.add(e.code); e.preventDefault(); return; }
+  if (e.code === 'KeyM') { e.preventDefault(); openMap(); return; }
   // Space jumps (over the path rails, for example). It no longer presses the button that has focus; Enter still does.
   if (e.code === 'Space') { e.preventDefault(); world.jump(); return; }
   const onButton = e.target.closest('button, a');
@@ -389,10 +396,84 @@ document.addEventListener('keydown', e => {
   }
 });
 document.addEventListener('keyup', e => {
+  shiftHeld = e.shiftKey;
   if (e.code === 'Space' && screen === 'hub' && !isField(e.target) && !$('dlg').open) e.preventDefault();
   held.delete(e.code);
 });
-addEventListener('blur', () => held.clear());
+addEventListener('blur', () => { held.clear(); shiftHeld = false; });
+
+// ---------- the park map ----------
+// The minimap (bottom right of the park) and the full map. Both turn with the camera, so up on the map is the way
+// you are looking. Choose a coaster or a ride on the full map and the guide flies you there.
+const ENV_MAP = { meadow: '#8FD16F', water: '#5AAEEE', stars: '#2F5A5A' };
+const RIDE_MAP = { carousel: '#E4505D', ferris: '#FFD23A', drop: '#4B78DB', teacups: '#FF8FC7', swing: '#2FA37A' };
+function drawMap(cv, m, big) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height, sc = (Math.min(W, H) / 2 - (big ? 18 : 6)) / (m.reach + 8);
+  const phi = m.me.yaw, c = Math.cos(phi), s = Math.sin(phi);
+  const at = (x, z) => [W / 2 + (x * c - z * s) * sc, H / 2 + (x * s + z * c) * sc];
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#FFFDF6'; g.beginPath(); g.arc(W / 2, H / 2, Math.min(W, H) / 2 - 2, 0, Math.PI * 2); g.fill();
+  g.save(); g.beginPath(); g.arc(W / 2, H / 2, Math.min(W, H) / 2 - 2, 0, Math.PI * 2); g.clip();
+  // Paths from the plaza to every entrance.
+  g.strokeStyle = '#E8D9B5'; g.lineWidth = Math.max(2, 3.4 * sc); g.lineCap = 'round';
+  for (const p of m.plots) { g.beginPath(); g.moveTo(...at(0, 0)); g.lineTo(...at(...p.entrance)); g.stroke(); }
+  g.fillStyle = '#F2E6C9'; g.beginPath(); g.arc(...at(0, 0), Math.max(3, 15 * sc), 0, Math.PI * 2); g.fill();
+  for (const p of m.plots) {
+    g.fillStyle = ENV_MAP[p.env] || ENV_MAP.meadow; g.strokeStyle = p.zone < 0 ? '#1F2A44' : 'rgba(31,42,68,.45)'; g.lineWidth = p.zone < 0 ? 3 : 1.5;
+    g.beginPath(); p.corners.forEach((q, i) => g[i ? 'lineTo' : 'moveTo'](...at(...q))); g.closePath(); g.fill(); g.stroke();
+    if (big) {
+      const cx = p.corners.reduce((a, q) => a + q[0], 0) / 4, cz = p.corners.reduce((a, q) => a + q[1], 0) / 4, [x, y] = at(cx, cz);
+      g.font = 'bold 15px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const w = g.measureText(p.title).width + 14; g.fillStyle = '#FFF8EC'; g.strokeStyle = '#7A5CC8'; g.lineWidth = 2;
+      g.beginPath(); g.roundRect(x - w / 2, y - 12, w, 24, 8); g.fill(); g.stroke(); g.fillStyle = '#1F2A44'; g.fillText(p.title, x, y + 1);
+    }
+  }
+  for (const r of m.rides) { const [x, y] = at(r.x, r.z); g.fillStyle = RIDE_MAP[r.id]; g.strokeStyle = '#1F2A44'; g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, big ? 9 : 4, 0, Math.PI * 2); g.fill(); g.stroke(); }
+  // You: an arrow pointing the way the camera looks (always up).
+  const [mx, my] = at(m.me.x, m.me.z), k = big ? 1.6 : 1;
+  g.fillStyle = '#E4505D'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(mx, my - 8 * k); g.lineTo(mx + 6 * k, my + 6 * k); g.lineTo(mx, my + 3 * k); g.lineTo(mx - 6 * k, my + 6 * k); g.closePath(); g.fill(); g.stroke();
+  g.restore();
+  g.strokeStyle = '#1F2A44'; g.lineWidth = 2; g.beginPath(); g.arc(W / 2, H / 2, Math.min(W, H) / 2 - 2, 0, Math.PI * 2); g.stroke();
+  return at;
+}
+function syncMapHud() {
+  const m = world.mapData(); if (!m) return;
+  drawMap($('minimap-canvas'), m, false);
+  // Inside a coaster's area the station route shows; out on the plaza you get the map instead.
+  const inPlot = !!world.plotHere();
+  $('station-nav').hidden = !inPlot;
+}
+// Fly to a place given in park coordinates.
+// (tx, tz): what to look at when you land.
+function travel(x, z, say, tx, tz) {
+  if (world.boarding || world.seated || world.flight) return;
+  hubTalk.start([{ say, shape: 'happy' }]);
+  const to = world.fromPark(x, z), look = world.fromPark(tx, tz);
+  world.walkTarget = null; world.hubView.pan.set(0, 0, 0); world.hubView.yaw = Math.atan2(to.x - look.x, to.z - look.z);
+  world.fly(0, () => { lastNear = undefined; hubTick(true); }, to);
+}
+function goToPlot(p) { const cx = p.corners.reduce((a, q) => a + q[0], 0) / 4, cz = p.corners.reduce((a, q) => a + q[1], 0) / 4; travel(p.entrance[0], p.entrance[1], `Off to “${p.title}”!`, cx, cz); }
+function goToRide(r) { const d = Math.hypot(r.x, r.z) || 1, back = ({ carousel: 8.5, ferris: 10, drop: 5, teacups: 9, swing: 9 }[r.id] || 8) + 3; travel(r.x - r.x / d * back, r.z - r.z / d * back, `Off to the ${r.name.toLowerCase()}!`, r.x, r.z); }
+function openMap() {
+  const m = world.mapData(); if (!m || world.boarding || world.seated) return;
+  const d = dialog('Park map', `<div class="map-wrap"><canvas id="map-big" width="560" height="560" role="img" aria-label="Map of the park. Up is the way you are facing. The red arrow is you."></canvas>
+    <div class="map-list"><h3>Coasters</h3><ul id="map-plots"></ul><h3>Rides</h3><ul id="map-rides"></ul></div></div>`, [{ label: 'Close' }]);
+  d.classList.add('wide');
+  d.addEventListener('close', () => d.classList.remove('wide'), { once: true });
+  const cv = $('map-big'), at = drawMap(cv, m, true);
+  const btn = (label, run) => { const li = document.createElement('li'), b = document.createElement('button'); b.className = 'btn ghost small-btn'; b.textContent = label; b.addEventListener('click', () => { d.close(); run(); }); li.append(b); return li; };
+  for (const p of m.plots) $('map-plots').append(btn(p.zone < 0 ? `${p.title} (yours now)` : p.title, () => goToPlot(p)));
+  for (const r of m.rides) $('map-rides').append(btn(r.name, () => goToRide(r)));
+  cv.addEventListener('click', e => {
+    const b = cv.getBoundingClientRect(), x = (e.clientX - b.left) * cv.width / b.width, y = (e.clientY - b.top) * cv.height / b.height;
+    const r = m.rides.find(r => { const [rx, ry] = at(r.x, r.z); return Math.hypot(rx - x, ry - y) < 14; });
+    if (r) { d.close(); return goToRide(r); }
+    const inside = (poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+    const p = m.plots.find(p => inside(p.corners.map(q => at(...q))));
+    if (p) { d.close(); goToPlot(p); }
+  });
+}
+$('minimap').addEventListener('click', openMap);
 
 function renderNav() {
   // Route map: one circle per station, joined by a line. Filled circles are stations you have visited.
@@ -1269,6 +1350,7 @@ function frame(now) {
   if (screen === 'hub') {
     const dir = heldWalkDir();
     if (dir && !world.boarding && !world.seated && !world.flight) { world.walkTarget = null; world.moveDir = dir; } else world.moveDir = null;
+    world.running = shiftHeld;
     hubTick(false);
   }
   const beat = (screen === 'station' || screen === 'ride') ? engine.beat() : 0;
@@ -1276,6 +1358,7 @@ function frame(now) {
   placeBubble();
   if ((uiTick += dt) > 0.1) {
     uiTick = 0;
+    if (screen === 'hub') syncMapHud(); else $('station-nav').hidden = false;
     if (screen === 'station') {
       scrub.max = String(S.totalBeats(P.song));
       if (!scrubbing) scrub.value = String(Math.round(beat * 2) / 2);
