@@ -935,10 +935,10 @@ function setLen(beats) {
   announce(`${noteName(n.midi)} now lasts ${lengthWords(n.dur)}.`);
   dock.emit('length', { dur: n.dur });
 }
-// Dragging a note's edge (or Shift + arrow keys on the selected note): any length in half beats, up to the next note.
+// Dragging a note's edge (or Shift + arrow keys on the selected note): any length in half beats; it can cover later notes.
 function resizeNote(n, dur) {
-  const song = P.song, nextStart = Math.min(...song.melody.filter(o => o.start > n.start).map(o => o.start), S.totalBeats(song));
-  dur = Math.max(0.5, Math.min(dur, nextStart - n.start));
+  const song = P.song;
+  dur = Math.max(0.5, Math.min(dur, S.totalBeats(song) - n.start)); // stretching over later notes covers them (S.setLength trims or removes them)
   selectedNote = n; focusKey = { midi: n.midi, beat: n.start };
   if (dur === n.dur) { renderStation(); return announce(`${noteName(n.midi)} lasts ${lengthWords(n.dur)}.`); }
   change(() => S.setLength(song, n, dur), null);
@@ -1207,7 +1207,8 @@ function tutorialSummary() {
   let gone = false;
   const go = () => {
     if (gone) return; gone = true;
-    backToPark();
+    // Take off from the exit platform, where the ride just left you.
+    world.clearExit(); engine.stop(); world.seated = false; world.carAt = 0; world.fromExit(); goHub();
     const beat = stationById('beat');
     guideFly(beat, [
       { say: 'This is Beat. It adds a steady clap under your melody. Every station is open now: Beat, Chords, Voices and Timbre are new elements to play with, and you can go back to Notes, Fast & Slow and Loud & Soft too. Explore them in any order, change anything you like, then ride again to hear it.', actions: [{ label: 'Enter Beat', primary: true, run: () => openStation('beat') }, { label: 'Explore on my own', run: () => { $('bubble').hidden = true; } }] },

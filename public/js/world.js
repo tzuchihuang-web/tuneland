@@ -398,8 +398,11 @@ export class World {
   fly(s, done, point) {
     const from = this.walkPos.clone().setY(0), to = (point ? point.clone() : this.pathPoint(s)).setY(0), dist = from.distanceTo(to);
     if (dist < 0.5) { if (point) this.walkPos.copy(to); else this.walkS = s; this.walkTarget = null; done && done(); return; }
-    this.flight = { t: 0, s, point: !!point, from, to, done, h: Math.min(9, 2.5 + dist * 0.12), dur: this.reducedMotion ? 0.5 : Math.min(2.6, 1.2 + dist * 0.025) };
+    const y0 = this.flyY0 || 0; this.flyY0 = 0;
+    this.flight = { t: 0, s, point: !!point, from, to, done, y0, h: Math.min(9, 2.5 + dist * 0.12), dur: this.reducedMotion ? 0.5 : Math.min(2.6, 1.2 + dist * 0.025) };
   }
+  // Stand on the exit platform (where the ride left you), so the next flight takes off from there.
+  fromExit() { if (!this.exitInfo) return; this.walkPos.set(this.exitInfo.px + 1, 0, 2.6); this.flyY0 = LIFT.y; }
   board(done) { this.boarding = { t: 0, done, from: this.walker.position.clone() }; }
 
   resize() {
@@ -869,7 +872,7 @@ export class World {
         // Flying back along the route: you hold the guide with both hands and it carries you over the park.
         const f = this.flight; f.t = Math.min(1, f.t + dt / f.dur);
         const e = f.t < 0.5 ? 2 * f.t * f.t : 1 - Math.pow(-2 * f.t + 2, 2) / 2;
-        const pos = f.from.clone().lerp(f.to, e); pos.y = Math.sin(Math.PI * f.t) * f.h;
+        const pos = f.from.clone().lerp(f.to, e); pos.y = Math.sin(Math.PI * f.t) * f.h + f.y0 * (1 - e);
         const dir = f.to.clone().sub(f.from); if (dir.lengthSq() > 1e-6) this.walker.rotation.y = Math.atan2(dir.x, dir.z);
         this.walker.position.copy(pos);
         u.armL.position.set(-0.26, 1.78, 0); u.armR.position.set(0.26, 1.78, 0); u.armL.rotation.x = u.armR.rotation.x = 0;

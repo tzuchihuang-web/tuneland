@@ -74,13 +74,13 @@ export function renderGrid(root, song, opts) {
     grid.append(bar);
   }
   // Drag a note's right edge to make it longer or shorter, in half-beat steps.
-  // It stops at the next note, so stretching never swallows another note.
+  // Stretching over later notes covers them: they are trimmed or removed when you let go.
   function addGrip(bar, n) {
     const grip = el('span', 'note-grip'); bar.append(grip);
     grip.addEventListener('pointerdown', e => {
       e.preventDefault(); e.stopPropagation(); grip.setPointerCapture(e.pointerId);
       const x0 = e.clientX, w0 = (n.dur / res) * colW;
-      const max = Math.min(...song.melody.filter(o => o.start > n.start).map(o => o.start), totalBeats(song)) - n.start;
+      const max = totalBeats(song) - n.start;
       let dur = n.dur; bar.classList.add('resizing');
       const move = ev => {
         dur = Math.max(res, Math.min(max, Math.round((w0 + ev.clientX - x0) / colW) * res));
