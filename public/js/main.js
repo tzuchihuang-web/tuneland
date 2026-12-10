@@ -1210,8 +1210,7 @@ function tutorialSummary() {
     backToPark();
     const beat = stationById('beat');
     guideFly(beat, [
-      { say: 'This is Beat. It adds a steady clap under your melody, and the lamps by the track light up on every clap.', next: 'Next' },
-      { say: 'From now on every station is open: Beat, Chords, Voices and Timbre, and Notes, Fast & Slow and Loud & Soft again too. Explore them in any order, change anything you like, and ride again to hear it.', actions: [{ label: 'Enter Beat', primary: true, run: () => openStation('beat') }] },
+      { say: 'This is Beat. It adds a steady clap under your melody. Every station is open now: Beat, Chords, Voices and Timbre are new elements to play with, and you can go back to Notes, Fast & Slow and Loud & Soft too. Explore them in any order, change anything you like, then ride again to hear it.', actions: [{ label: 'Enter Beat', primary: true, run: () => openStation('beat') }, { label: 'Explore on my own', run: () => { $('bubble').hidden = true; } }] },
     ]);
   };
   const d = dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>`, [
