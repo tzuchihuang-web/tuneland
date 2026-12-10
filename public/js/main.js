@@ -351,6 +351,14 @@ function flyTo(s, st) {
   announce(`Flying to ${st.name}.`);
   world.fly(s, () => { lastNear = undefined; hubTick(true); });
 }
+// The guide carries you to a station and says something there (the tutorial's two flights).
+function guideFly(st, lines) {
+  if (world.boarding || world.seated || world.flight) return;
+  const s = spot(st); world.walkTarget = s;
+  hubTalk.start([{ say: `Hold on to me. Flying to ${st.name}!`, shape: 'happy' }]);
+  announce(`Flying to ${st.name}.`);
+  world.fly(s, () => { lastNear = st; $('bubble').hidden = false; hubTalk.start(lines); setTimeout(() => hubTalk.focusFirst(), 50); });
+}
 function walkBy(dir) {
   const zone = world.zoneAtWalker();
   if (zone >= 0) {
@@ -975,7 +983,10 @@ $('st-finish').addEventListener('click', () => {
   if (st.ach) award(st.ach);
   world.walkS = spot(st); goHub();
   const next = nextStation();
-  if (next.id === 'platform' && !P.song.rode) { walkTo(spot(next)); hubTalk.start([{ say: `Great work on ${st.name}! Your coaster is ready for a test ride. Follow me to the platform.`, shape: 'ticket' }]); }
+  if (next.id === 'platform' && !P.song.rode) {
+    if (!veteran()) guideFly(next, [{ say: `Great work on ${st.name}! Your coaster is ready for a test ride. Climb aboard and hear your song.`, shape: 'ticket', actions: [{ label: 'Board the coaster', primary: true, run: boardCoaster }] }]);
+    else { walkTo(spot(next)); hubTalk.start([{ say: `Great work on ${st.name}! Your coaster is ready for a test ride. Follow me to the platform.`, shape: 'ticket' }]); }
+  }
   else if (!isDone(next.id)) { walkTo(spot(next)); hubTalk.start([{ say: next.num <= 3 && !veteran() ? `Great work on ${st.name}! ${next.name} is open now. Follow me.` : `Great work on ${st.name}! Let's try ${next.name} next, or walk to any station you like.` }]); }
 });
 
@@ -1159,8 +1170,9 @@ function endRide() {
 function rideAgain() { world.clearExit(); $('ride-pause').disabled = false; $('ride-pause').textContent = 'Pause'; engine.stop(); engine.play(0); }
 function rideSummary() {
   if (rideCtx.share) return buildYourOwn();
-  const first = !P.song.rode;
+  const first = !P.song.rode, tutorial = !veteran();
   P.stations.platform = { ...(P.stations.platform || {}), rode: true, done: true }; P.song.rode = true; markDone('platform'); save(); award('first-ride');
+  if (tutorial) return tutorialSummary();
   if (first) toast('Test ride done! Every station of this coaster is open now. Visit them in any order.');
   // After the ride: name it, share it, keep it.
   dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>
@@ -1176,6 +1188,24 @@ function rideSummary() {
   ]);
   if (existingShare()) showShared($('dlg-share'), existingShare());
   $('song-title').addEventListener('input', e => { P.song.title = store.cleanText(e.target.value, 30); save(); });
+  wireChartPlayer(P.song);
+}
+// The very first test ride: just the song picture and one way on, to Beat with the guide.
+function tutorialSummary() {
+  let gone = false;
+  const go = () => {
+    if (gone) return; gone = true;
+    backToPark();
+    const beat = stationById('beat');
+    guideFly(beat, [
+      { say: 'This is Beat. It adds a steady clap under your melody, and the lamps by the track light up on every clap.', next: 'Next' },
+      { say: 'From now on every station is open: Beat, Chords, Voices and Timbre, and Notes, Fast & Slow and Loud & Soft again too. Explore them in any order, change anything you like, and ride again to hear it.', actions: [{ label: 'Enter Beat', primary: true, run: () => openStation('beat') }] },
+    ]);
+  };
+  const d = dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>`, [
+    { label: 'Next', primary: true, run: go },
+  ]);
+  d.addEventListener('close', () => setTimeout(go, 0), { once: true });
   wireChartPlayer(P.song);
 }
 function buildYourOwn() {
@@ -1411,7 +1441,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
-window.__tuneland = { world, engine, openStation, get profile() { return P; } }; // for automated tests
+window.__tuneland = { world, engine, openStation, boardCoaster, get profile() { return P; } }; // for automated tests
 
 // Refit the note grid when the window changes size.
 let refitTimer;
