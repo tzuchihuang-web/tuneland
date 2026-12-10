@@ -235,16 +235,16 @@ export function buildTrack(song, opts = {}) {
     group.add(tile, post);
   }
   // Chords: under each bar with a chord, a carpet of tiny things lies almost flat on the ground, warm gold for
-  // bright chords and cool blue for gentle ones: little flowers in the meadow, little waves on the water,
+  // bright chords and cool blue for gentle ones: little flowers in the meadow, little ripples on the water,
   // little specks of light under the stars. The world makes the playing bar's carpet glow.
   const chordMarks = [], env = opts.env || 'meadow', { g: geo, center: centerGeo } = chordGeometry(env);
   const centerMat = centerGeo ? smat(0xfffbef) : null;
   for (let bar = 0; bar < song.bars; bar++) {
     const ch = CHORDS[(song.chords || [])[bar]]; if (!ch) continue;
     const bright = ch.mood === 'bright', x0 = bar * BEATS_PER_BAR * BEAT_LEN, w = BEATS_PER_BAR * BEAT_LEN;
-    const col = bright ? (env === 'stars' ? 0xffd36b : 0xffb52e) : (env === 'stars' ? 0x9fb4ff : 0x6688ff);
+    const col = bright ? (env === 'stars' ? 0xffd36b : 0xffb52e) : (env === 'stars' ? 0x9fb4ff : env === 'water' ? 0x2f3fc4 : 0x6688ff);
     const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: env === 'stars' ? 0.55 : 0.25, roughness: 0.8, side: THREE.DoubleSide });
-    const N = env === 'water' ? 60 : 170, inst = new THREE.InstancedMesh(geo, mat, N); inst.receiveShadow = true;
+    const N = env === 'water' ? 40 : 130, inst = new THREE.InstancedMesh(geo, mat, N); inst.receiveShadow = true;
     const dots = centerGeo ? new THREE.InstancedMesh(centerGeo, centerMat, N) : null;
     let seed = (bar + 1) * 9301 + (bright ? 49297 : 233280); const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
@@ -252,8 +252,8 @@ export function buildTrack(song, opts = {}) {
       // Spread over the bar's width, on both sides of the track and under it, thinning out toward the edges.
       const z = (rnd() - 0.5) * 2 * (2 + 5 * Math.sqrt(rnd()));
       pos.set(x0 + 0.3 + rnd() * (w - 0.6), env === 'water' ? 0.02 : 0.02 + rnd() * 0.02, z);
-      e.set(0, env === 'water' ? (rnd() - 0.5) * 0.5 : rnd() * Math.PI * 2, 0); q.setFromEuler(e);
-      const k = env === 'water' ? 1 + rnd() * 0.7 : 1 + rnd() * 0.8; sc.set(k, k, k);
+      e.set(0, rnd() * Math.PI * 2, 0); q.setFromEuler(e);
+      const k = env === 'water' ? 0.7 + rnd() * 0.6 : 0.6 + rnd() * 0.45; sc.set(k, k, k);
       inst.setMatrixAt(i, m4.compose(pos, q, sc)); if (dots) dots.setMatrixAt(i, m4);
     }
     group.add(inst); if (dots) group.add(dots); chordMarks.push({ bar, mat, bright, base: mat.emissiveIntensity });
@@ -264,22 +264,20 @@ export function buildTrack(song, opts = {}) {
 }
 // Small 3D shapes for the chord carpets (built once per environment).
 const chordGeo = {};
+function mergeGeos(geos) {
+  const pos = [], nor = [], idx = []; let off = 0;
+  for (const g of geos) { const p = g.attributes.position.array, n = g.attributes.normal.array; pos.push(...p); nor.push(...n); for (const i of g.index.array) idx.push(i + off); off += p.length / 3; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); out.setIndex(idx); return out;
+}
 function chordGeometry(env) {
   if (chordGeo[env]) return chordGeo[env];
   let g, center = null;
   if (env === 'water') {
-    // A little wave: a crest that rises out of the water and curls over at the top.
-    const curve = new THREE.CatmullRomCurve3([[-0.55, 0, 0], [-0.3, 0.05, 0], [-0.05, 0.17, 0], [0.12, 0.32, 0], [0.26, 0.34, 0], [0.33, 0.26, 0], [0.3, 0.19, 0]].map(q => new THREE.Vector3(...q)));
-    const SEG = 24, RAD = 6; g = new THREE.TubeGeometry(curve, SEG, 0.07, RAD, false);
-    // Thick where it rises from the water, thin at the curling tip, and flattened sideways like a crest.
-    const p = g.attributes.position, c = new THREE.Vector3();
-    for (let i = 0; i < p.count; i++) {
-      const t = Math.floor(i / (RAD + 1)) / SEG, f = 1 - 0.8 * t; curve.getPointAt(t, c);
-      p.setXYZ(i, c.x + (p.getX(i) - c.x) * f, c.y + (p.getY(i) - c.y) * f, c.z + (p.getZ(i) - c.z) * f * 0.55);
-    }
-    g.computeVertexNormals();
+    // A ripple: a few thin concentric rings raised just off the water, the inner ones a little higher.
+    const rings = [[0.07, 0.016, 0.03], [0.15, 0.014, 0.022], [0.24, 0.012, 0.015]].map(([r, t, y]) => { const tg = new THREE.TorusGeometry(r, t, 4, 28); tg.rotateX(-Math.PI / 2); tg.translate(0, y, 0); return tg; });
+    g = mergeGeos(rings);
   } else if (env === 'stars') {
-    g = new THREE.SphereGeometry(0.075, 10, 8); g.translate(0, 0.09, 0);
+    g = new THREE.SphereGeometry(0.05, 10, 8); g.translate(0, 0.06, 0);
   } else {
     // A tiny five-petal flower with a little thickness, petals tipped slightly up, and a white centre.
     const sh = new THREE.Shape();
