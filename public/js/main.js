@@ -454,6 +454,7 @@ function drawMap(cv, m, big) {
   if (big) {
     for (const p of m.plots) { const cx = p.corners.reduce((a, q) => a + q[0], 0) / 4, cz = p.corners.reduce((a, q) => a + q[1], 0) / 4, [x, y] = at(cx, cz); label(p.zone < 0 ? `${p.title} (yours)` : p.title, x, y, p.zone < 0 ? '#E4505D' : '#7A5CC8', 15); }
     for (const r of m.rides) { const [x, y] = at(r.x, r.z); label(`${RIDE_ICON[r.id] || ''} ${r.name}`, x, y + 22, '#2FA37A', 12); }
+    { const [x, y] = at(0, 0); label('Plaza', x, y + 15 * sc + 14, '#1B91F8', 12); }
   } else {
     for (const r of m.rides) { const [x, y] = at(r.x, r.z); g.font = '13px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(RIDE_ICON[r.id] || '•', x, y); }
   }
@@ -483,14 +484,16 @@ function travel(x, z, say, tx, tz) {
 }
 function goToPlot(p) { const cx = p.corners.reduce((a, q) => a + q[0], 0) / 4, cz = p.corners.reduce((a, q) => a + q[1], 0) / 4; travel(p.entrance[0], p.entrance[1], `Off to “${p.title}”!`, cx, cz); }
 function goToRide(r) { const d = Math.hypot(r.x, r.z) || 1, back = ({ carousel: 8.5, ferris: 10, drop: 5, teacups: 9, swing: 9 }[r.id] || 8) + 3; travel(r.x - r.x / d * back, r.z - r.z / d * back, `Off to the ${r.name.toLowerCase()}!`, r.x, r.z); }
+function goToPlaza() { travel(0, 11, 'Off to the plaza!', 0, 0); }
 function openMap() {
   const m = world.mapData(); if (!m || world.boarding || world.seated) return;
-  const d = dialog('Park map', `<div class="map-wrap"><canvas id="map-big" width="720" height="720" role="img" aria-label="Map of the park seen from above. Up is the way you are facing. The red arrow is you."></canvas>
-    <div class="map-list"><h3>Coasters</h3><ul id="map-plots"></ul><h3>Rides</h3><ul id="map-rides"></ul></div></div>`, [{ label: 'Close' }]);
+  const d = dialog('Park map', `<div class="map-wrap"><canvas id="map-big" width="720" height="720" role="img" aria-label="Map of the park seen from above. Up is the way you are facing. The red arrow is you. Pick the plaza, a coaster or a ride below to fly there."></canvas>
+    <div class="map-list"><h3>Plaza</h3><ul id="map-plaza"></ul><h3>Coasters</h3><ul id="map-plots"></ul><h3>Rides</h3><ul id="map-rides"></ul></div></div>`, [{ label: 'Close' }]);
   d.classList.add('wide');
   d.addEventListener('close', () => d.classList.remove('wide'), { once: true });
   const cv = $('map-big'), at = drawMap(cv, m, true);
   const btn = (label, run) => { const li = document.createElement('li'), b = document.createElement('button'); b.className = 'btn ghost small-btn'; b.textContent = label; b.addEventListener('click', () => { d.close(); run(); }); li.append(b); return li; };
+  $('map-plaza').append(btn('Central plaza', goToPlaza));
   for (const p of m.plots) $('map-plots').append(btn(p.zone < 0 ? `${p.title} (yours now)` : p.title, () => goToPlot(p)));
   for (const r of m.rides) $('map-rides').append(btn(r.name, () => goToRide(r)));
   cv.addEventListener('click', e => {
@@ -499,7 +502,9 @@ function openMap() {
     if (r) { d.close(); return goToRide(r); }
     const inside = (poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
     const p = m.plots.find(p => inside(p.corners.map(q => at(...q))));
-    if (p) { d.close(); goToPlot(p); }
+    if (p) { d.close(); return goToPlot(p); }
+    const [px, py] = at(0, 0), [ex, ey] = at(15, 0);
+    if (Math.hypot(px - x, py - y) < Math.hypot(ex - px, ey - py) + 10) { d.close(); goToPlaza(); }
   });
 }
 $('minimap').addEventListener('click', openMap);

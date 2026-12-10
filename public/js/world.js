@@ -399,6 +399,8 @@ export class World {
     const from = this.walkPos.clone().setY(0), to = (point ? point.clone() : this.pathPoint(s)).setY(0), dist = from.distanceTo(to);
     if (dist < 0.5) { if (point) this.walkPos.copy(to); else this.walkS = s; this.walkTarget = null; done && done(); return; }
     const y0 = this.flyY0 || 0; this.flyY0 = 0;
+    // A comfortable view for the flight: no ride framing, not zoomed far in or out, and the camera keeps a bit above you.
+    const h = this.hubView; h.lift = 0; h.zoom = Math.max(0.8, Math.min(1.5, h.zoom)); h.pitch = Math.max(0, Math.min(0.6, h.pitch));
     this.flight = { t: 0, s, point: !!point, from, to, done, y0, h: Math.min(9, 2.5 + dist * 0.12), dur: this.reducedMotion ? 0.5 : Math.min(2.6, 1.2 + dist * 0.025) };
   }
   // Stand on the exit platform (where the ride left you), so the next flight takes off from there.
@@ -928,7 +930,7 @@ export class World {
       this.guideAt.lerp(new THREE.Vector3(gx, 0, gz), this.reducedMotion ? 1 : Math.min(1, dt * 5));
       this.guide.position.set(this.guideAt.x, 1.9 + bob + this.jumpY * 0.5, this.guideAt.z);
       if (this.boarding || this.mode !== 'hub') this.guide.position.set(-2.5, LIFT.y + 1.9 + bob, 3.4);
-      if (this.flight && this.walker) this.guide.position.copy(this.walker.position).add(new THREE.Vector3(0, 2.45, 0));
+      if (this.flight && this.walker) { this.guide.position.copy(this.walker.position).add(new THREE.Vector3(0, 2.45, 0)); this.guideAt.set(this.walker.position.x, 0, this.walker.position.z); } // lands with you, not from where you took off
     }
     const park = this.mode === 'hub' || this.mode === 'portrait';
     this.guide.visible = this.mode === 'hub' || !!this.guideDock;
@@ -1047,7 +1049,11 @@ export class World {
     }
     if (this.camera.fov !== (this.mode === 'ride' ? 55 : 42)) { this.camera.fov = this.mode === 'ride' ? 55 : 42; this.camera.updateProjectionMatrix(); }
     const k = opts.snap || this.reducedMotion ? 1 : Math.min(1, dt * 4);
-    this.camPos.lerp(pos, k); this.camLook.lerp(look, k);
+    if (this.mode === 'hub' && this.flight) {
+      // In flight the camera is locked to you and the guide (only the angle eases), so you never leave the frame.
+      const off = this.camPos.clone().sub(this.camLook).lerp(pos.clone().sub(look), k);
+      this.camLook.copy(look); this.camPos.copy(look).add(off);
+    } else { this.camPos.lerp(pos, k); this.camLook.lerp(look, k); }
     this.camera.position.copy(this.camPos); this.camera.lookAt(this.camLook);
   }
 }
