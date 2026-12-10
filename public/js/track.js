@@ -237,56 +237,60 @@ export function buildTrack(song, opts = {}) {
   // Chords: under each bar with a chord, a carpet of tiny things lies almost flat on the ground, warm gold for
   // bright chords and cool blue for gentle ones: little flowers in the meadow, little waves on the water,
   // little specks of light under the stars. The world makes the playing bar's carpet glow.
-  const chordMarks = [], env = opts.env || 'meadow', geo = chordGeometry(env);
+  const chordMarks = [], env = opts.env || 'meadow', { g: geo, center: centerGeo } = chordGeometry(env);
+  const centerMat = centerGeo ? smat(0xfffbef) : null;
   for (let bar = 0; bar < song.bars; bar++) {
     const ch = CHORDS[(song.chords || [])[bar]]; if (!ch) continue;
     const bright = ch.mood === 'bright', x0 = bar * BEATS_PER_BAR * BEAT_LEN, w = BEATS_PER_BAR * BEAT_LEN;
     const col = bright ? (env === 'stars' ? 0xffd36b : 0xffb52e) : (env === 'stars' ? 0x9fb4ff : 0x6688ff);
     const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: env === 'stars' ? 0.55 : 0.25, roughness: 0.8, side: THREE.DoubleSide });
     const N = env === 'water' ? 60 : 170, inst = new THREE.InstancedMesh(geo, mat, N); inst.receiveShadow = true;
+    const dots = centerGeo ? new THREE.InstancedMesh(centerGeo, centerMat, N) : null;
     let seed = (bar + 1) * 9301 + (bright ? 49297 : 233280); const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
     for (let i = 0; i < N; i++) {
       // Spread over the bar's width, on both sides of the track and under it, thinning out toward the edges.
       const z = (rnd() - 0.5) * 2 * (2 + 5 * Math.sqrt(rnd()));
-      pos.set(x0 + 0.3 + rnd() * (w - 0.6), env === 'water' ? 0.1 : 0.06 + rnd() * 0.02, z);
+      pos.set(x0 + 0.3 + rnd() * (w - 0.6), env === 'water' ? 0.02 : 0.02 + rnd() * 0.02, z);
       e.set(0, env === 'water' ? (rnd() - 0.5) * 0.5 : rnd() * Math.PI * 2, 0); q.setFromEuler(e);
-      const k = env === 'water' ? 1 + rnd() * 0.7 : 1 + rnd() * 0.8; sc.set(k, 1, k);
-      inst.setMatrixAt(i, m4.compose(pos, q, sc));
+      const k = env === 'water' ? 1 + rnd() * 0.7 : 1 + rnd() * 0.8; sc.set(k, k, k);
+      inst.setMatrixAt(i, m4.compose(pos, q, sc)); if (dots) dots.setMatrixAt(i, m4);
     }
-    group.add(inst); chordMarks.push({ bar, mat, bright, base: mat.emissiveIntensity });
+    group.add(inst); if (dots) group.add(dots); chordMarks.push({ bar, mat, bright, base: mat.emissiveIntensity });
   }
   group.userData.chordMarks = chordMarks;
   group.userData.length = len;
   return group;
 }
-// Flat shapes for the chord carpets (built once per environment).
+// Small 3D shapes for the chord carpets (built once per environment).
 const chordGeo = {};
 function chordGeometry(env) {
   if (chordGeo[env]) return chordGeo[env];
-  let g;
+  let g, center = null;
   if (env === 'water') {
-    // A little wave: two short crests lying on the water.
-    const sh = new THREE.Shape(); const crest = (dz) => { for (let i = 0; i <= 12; i++) { const t = i / 12, x = -0.45 + t * 0.9, z = dz - Math.sin(t * Math.PI) * 0.16; i ? sh.lineTo(x, z) : sh.moveTo(x, z); } for (let i = 12; i >= 0; i--) { const t = i / 12, x = -0.45 + t * 0.9, z = dz - Math.sin(t * Math.PI) * 0.16 + 0.07; sh.lineTo(x, z); } };
-    crest(0); g = new THREE.ShapeGeometry(sh);
-    const sh2 = new THREE.Shape(); for (let i = 0; i <= 12; i++) { const t = i / 12, x = -0.3 + t * 0.6, z = 0.28 - Math.sin(t * Math.PI) * 0.11; i ? sh2.lineTo(x, z) : sh2.moveTo(x, z); } for (let i = 12; i >= 0; i--) { const t = i / 12, x = -0.3 + t * 0.6, z = 0.34 - Math.sin(t * Math.PI) * 0.11; sh2.lineTo(x, z); }
-    const g2 = new THREE.ShapeGeometry(sh2);
-    g = mergeFlat([g, g2]);
+    // A little wave: a crest that rises out of the water and curls over at the top.
+    const curve = new THREE.CatmullRomCurve3([[-0.55, 0, 0], [-0.3, 0.05, 0], [-0.05, 0.17, 0], [0.12, 0.32, 0], [0.26, 0.34, 0], [0.33, 0.26, 0], [0.3, 0.19, 0]].map(q => new THREE.Vector3(...q)));
+    const SEG = 24, RAD = 6; g = new THREE.TubeGeometry(curve, SEG, 0.07, RAD, false);
+    // Thick where it rises from the water, thin at the curling tip, and flattened sideways like a crest.
+    const p = g.attributes.position, c = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      const t = Math.floor(i / (RAD + 1)) / SEG, f = 1 - 0.8 * t; curve.getPointAt(t, c);
+      p.setXYZ(i, c.x + (p.getX(i) - c.x) * f, c.y + (p.getY(i) - c.y) * f, c.z + (p.getZ(i) - c.z) * f * 0.55);
+    }
+    g.computeVertexNormals();
   } else if (env === 'stars') {
-    g = new THREE.CircleGeometry(0.07, 6);
+    g = new THREE.SphereGeometry(0.075, 10, 8); g.translate(0, 0.09, 0);
   } else {
-    // A tiny five-petal flower.
+    // A tiny five-petal flower with a little thickness, petals tipped slightly up, and a white centre.
     const sh = new THREE.Shape();
-    for (let i = 0; i <= 60; i++) { const th = i / 60 * Math.PI * 2, r = 0.16 * (0.45 + 0.55 * Math.abs(Math.cos(2.5 * th))); const x = Math.cos(th) * r, z = Math.sin(th) * r; i ? sh.lineTo(x, z) : sh.moveTo(x, z); }
-    g = new THREE.ShapeGeometry(sh);
+    for (let i = 0; i <= 60; i++) { const th = i / 60 * Math.PI * 2, r = 0.17 * (0.45 + 0.55 * Math.abs(Math.cos(2.5 * th))); const x = Math.cos(th) * r, y = Math.sin(th) * r; i ? sh.lineTo(x, y) : sh.moveTo(x, y); }
+    g = new THREE.ExtrudeGeometry(sh, { depth: 0.025, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 1, curveSegments: 6 });
+    g.rotateX(-Math.PI / 2);
+    const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i); p.setY(i, p.getY(i) + (x * x + z * z) * 1.6); } // cupped
+    g.computeVertexNormals(); g.translate(0, 0.03, 0);
+    center = new THREE.SphereGeometry(0.055, 8, 6); center.scale(1, 0.7, 1); center.translate(0, 0.07, 0);
   }
-  g.rotateX(-Math.PI / 2);
-  return (chordGeo[env] = g);
-}
-function mergeFlat(geos) {
-  const pos = [], idx = []; let off = 0;
-  for (const g of geos) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i++) pos.push(p[i]); const ix = g.index.array; for (const i of ix) idx.push(i + off); off += p.length / 3; }
-  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setIndex(idx); out.computeVertexNormals(); return out;
+  return (chordGeo[env] = { g, center });
 }
 
 export function disposeGroup(g) {
