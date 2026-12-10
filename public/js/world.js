@@ -894,13 +894,12 @@ export class World {
     const hazeTarget = !ch || this.mode === 'hub' ? this.baseHaze : new THREE.Color(ch.mood === 'bright' ? (this.env === 'stars' ? 0xd08cff : 0xffc98a) : (this.env === 'stars' ? 0x4f6bff : 0x9fb4ff));
     const before = this.haze.getHex(); this.haze.lerp(hazeTarget, this.reducedMotion ? 1 : Math.min(1, dt * 2.5));
     if (this.haze.getHex() !== before) this.sky.paint(this.haze);
-    // The bar now playing: its pool of light brightens and its chord sign grows (one smooth change per bar, never a flash).
+    // The bar now playing: its carpet of flowers, waves or specks glows (one smooth change per bar, never a flash).
     // The daylight takes the chord's mood too: warm sunlight for bright chords, cool blue light for gentle ones.
     const playBar = Math.floor(b / BEATS_PER_BAR), live = this.mode !== 'hub', ease = this.reducedMotion ? 1 : Math.min(1, dt * 4);
     for (const m of this.coaster.userData.chordMarks || []) {
       const on = live && m.bar === playBar;
-      m.pool.opacity += ((on ? 0.85 : 0.45) - m.pool.opacity) * ease;
-      const sc = m.sign.scale.x + ((on ? 2.8 : 2) - m.sign.scale.x) * ease; m.sign.scale.setScalar(sc);
+      m.mat.emissiveIntensity += ((on ? 0.95 : m.base) - m.mat.emissiveIntensity) * ease;
     }
     const lightTo = ch && live ? (ch.mood === 'bright' ? WARM_LIGHT : COOL_LIGHT) : BASE_LIGHT, k2 = this.reducedMotion ? 1 : Math.min(1, dt * 2.5);
     this.hemi.color.lerp(lightTo.sky, k2); this.sun.color.lerp(lightTo.sun, k2); this.chordLight = (this.chordLight ?? 1) + ((ch && live ? (ch.mood === 'bright' ? 1.15 : 0.78) : 1) - (this.chordLight ?? 1)) * k2;

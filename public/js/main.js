@@ -820,7 +820,7 @@ function renderStation() {
   if (id === 'chords') {
     const sel = Math.min(chordBar, song.bars - 1);
     const dots = notes => notes.map(m => `<i style="background:${pitchStyle(m).color}" title="${noteName(m).replace(/\d/, '')}"></i>`).join('');
-    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Under each bar with a chord a pool of light appears with the chord's name above it: warm gold for bright chords, cool blue for gentle ones. When that bar plays, its light glows and the sunlight and sky turn warm or cool with it.</p>
+    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Under each bar with a chord, tiny ${song.env === 'water' ? 'waves' : song.env === 'stars' ? 'specks of light' : 'flowers'} appear: warm gold for bright chords, cool blue for gentle ones. When that bar plays, they glow and the sunlight and sky turn warm or cool with it.</p>
       <div class="bar-strip chord-bars" role="group" aria-label="Bars">${song.chords.map((c, bar) => `<button class="chord-bar ${bar === sel ? 'sel' : ''}" data-cbar="${bar}" aria-pressed="${bar === sel}">
         <span class="bar-name">Bar ${bar + 1}</span><b>${c ? esc(c) : 'None'}</b><span class="dots" aria-hidden="true">${c ? dots(CHORDS[c].notes) : ''}</span></button>`).join('')}</div>
       <h3 id="chord-pick-label">Chord for bar ${sel + 1}</h3>

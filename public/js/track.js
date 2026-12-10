@@ -234,32 +234,59 @@ export function buildTrack(song, opts = {}) {
     const post = cyl(0.06, 0.06, 0.7, colr, 6); post.position.set(a.x, a.y + 0.2, -1.15);
     group.add(tile, post);
   }
-  // Chords: each bar with a chord gets a pool of light on the ground under it (warm gold for bright chords,
-  // cool blue for gentle ones) and a floating sign with the chord's name. The world makes the playing bar glow.
-  const chordMarks = [];
+  // Chords: under each bar with a chord, a carpet of tiny things lies almost flat on the ground, warm gold for
+  // bright chords and cool blue for gentle ones: little flowers in the meadow, little waves on the water,
+  // little specks of light under the stars. The world makes the playing bar's carpet glow.
+  const chordMarks = [], env = opts.env || 'meadow', geo = chordGeometry(env);
   for (let bar = 0; bar < song.bars; bar++) {
-    const id = (song.chords || [])[bar], ch = CHORDS[id]; if (!ch) continue;
+    const ch = CHORDS[(song.chords || [])[bar]]; if (!ch) continue;
     const bright = ch.mood === 'bright', x0 = bar * BEATS_PER_BAR * BEAT_LEN, w = BEATS_PER_BAR * BEAT_LEN;
-    const poolMat = new THREE.MeshBasicMaterial({ color: bright ? 0xffb43c : 0x5d7dff, transparent: true, opacity: 0.45, depthWrite: false });
-    const pool = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.4, 14).rotateX(-Math.PI / 2), poolMat); pool.position.set(x0 + w / 2, 0.12, 0); pool.renderOrder = 1; group.add(pool);
-    let top = 0; for (let b = 0; b <= BEATS_PER_BAR; b += 0.5) top = Math.max(top, at(Math.min(len - 0.001, bar * BEATS_PER_BAR + b)).y);
-    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: chordTexture(id, bright), transparent: true }));
-    sign.position.set(x0 + w / 2, top + 3.4, 0); sign.scale.setScalar(2); group.add(sign);
-    chordMarks.push({ bar, pool: poolMat, sign, bright });
+    const col = bright ? (env === 'stars' ? 0xffd36b : 0xffb52e) : (env === 'stars' ? 0x9fb4ff : 0x6688ff);
+    const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: env === 'stars' ? 0.55 : 0.25, roughness: 0.8, side: THREE.DoubleSide });
+    const N = env === 'water' ? 60 : 170, inst = new THREE.InstancedMesh(geo, mat, N); inst.receiveShadow = true;
+    let seed = (bar + 1) * 9301 + (bright ? 49297 : 233280); const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), pos = new THREE.Vector3();
+    for (let i = 0; i < N; i++) {
+      // Spread over the bar's width, on both sides of the track and under it, thinning out toward the edges.
+      const z = (rnd() - 0.5) * 2 * (2 + 5 * Math.sqrt(rnd()));
+      pos.set(x0 + 0.3 + rnd() * (w - 0.6), env === 'water' ? 0.1 : 0.06 + rnd() * 0.02, z);
+      e.set(0, env === 'water' ? (rnd() - 0.5) * 0.5 : rnd() * Math.PI * 2, 0); q.setFromEuler(e);
+      const k = env === 'water' ? 1 + rnd() * 0.7 : 1 + rnd() * 0.8; sc.set(k, 1, k);
+      inst.setMatrixAt(i, m4.compose(pos, q, sc));
+    }
+    group.add(inst); chordMarks.push({ bar, mat, bright, base: mat.emissiveIntensity });
   }
   group.userData.chordMarks = chordMarks;
   group.userData.length = len;
   return group;
 }
-const chordCache = new Map();
-function chordTexture(id, bright) {
-  if (chordCache.has(id)) return chordCache.get(id);
-  const c = document.createElement('canvas'); c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = bright ? '#FFC24A' : '#6F8BFF'; g.strokeStyle = '#1F2A44'; g.lineWidth = 7;
-  g.beginPath(); g.arc(64, 64, 56, 0, Math.PI * 2); g.fill(); g.stroke();
-  g.fillStyle = bright ? '#1F2A44' : '#FFFFFF'; g.font = `bold ${id.length > 1 ? 50 : 62}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(id, 64, 68);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; chordCache.set(id, t); return t;
+// Flat shapes for the chord carpets (built once per environment).
+const chordGeo = {};
+function chordGeometry(env) {
+  if (chordGeo[env]) return chordGeo[env];
+  let g;
+  if (env === 'water') {
+    // A little wave: two short crests lying on the water.
+    const sh = new THREE.Shape(); const crest = (dz) => { for (let i = 0; i <= 12; i++) { const t = i / 12, x = -0.45 + t * 0.9, z = dz - Math.sin(t * Math.PI) * 0.16; i ? sh.lineTo(x, z) : sh.moveTo(x, z); } for (let i = 12; i >= 0; i--) { const t = i / 12, x = -0.45 + t * 0.9, z = dz - Math.sin(t * Math.PI) * 0.16 + 0.07; sh.lineTo(x, z); } };
+    crest(0); g = new THREE.ShapeGeometry(sh);
+    const sh2 = new THREE.Shape(); for (let i = 0; i <= 12; i++) { const t = i / 12, x = -0.3 + t * 0.6, z = 0.28 - Math.sin(t * Math.PI) * 0.11; i ? sh2.lineTo(x, z) : sh2.moveTo(x, z); } for (let i = 12; i >= 0; i--) { const t = i / 12, x = -0.3 + t * 0.6, z = 0.34 - Math.sin(t * Math.PI) * 0.11; sh2.lineTo(x, z); }
+    const g2 = new THREE.ShapeGeometry(sh2);
+    g = mergeFlat([g, g2]);
+  } else if (env === 'stars') {
+    g = new THREE.CircleGeometry(0.07, 6);
+  } else {
+    // A tiny five-petal flower.
+    const sh = new THREE.Shape();
+    for (let i = 0; i <= 60; i++) { const th = i / 60 * Math.PI * 2, r = 0.16 * (0.45 + 0.55 * Math.abs(Math.cos(2.5 * th))); const x = Math.cos(th) * r, z = Math.sin(th) * r; i ? sh.lineTo(x, z) : sh.moveTo(x, z); }
+    g = new THREE.ShapeGeometry(sh);
+  }
+  g.rotateX(-Math.PI / 2);
+  return (chordGeo[env] = g);
+}
+function mergeFlat(geos) {
+  const pos = [], idx = []; let off = 0;
+  for (const g of geos) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i++) pos.push(p[i]); const ix = g.index.array; for (const i of ix) idx.push(i + off); off += p.length / 3; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); out.setIndex(idx); out.computeVertexNormals(); return out;
 }
 
 export function disposeGroup(g) {
