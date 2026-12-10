@@ -335,7 +335,7 @@ function hubLine(st) {
 }
 // You can walk as far as the furthest station that is open.
 // With saved coasters, the walkway past the platform leads along their lanes.
-const maxWalk = () => Math.max(...STATIONS.filter(isOpen).map(spot)) + 0.5;
+const maxWalk = () => Math.max(...STATIONS.filter(st => isOpen(st)).map(spot)) + 0.5;
 // Walk along your path to a stop. If you are off the path (out exploring the park), the guide flies you there.
 function walkTo(s) {
   if (world.flight) return;
