@@ -100,6 +100,10 @@ const ENV_LOOK = {
   water: { floor: [0x4fa3e8, 0x5aaeee, 0x4699e0], hill: [0x4fa3e8, 0x4699e0], path: 0xf2dcaa, fog: PALETTE.skyHorizon, haze: PALETTE.haze, top: PALETTE.skyTop, low: PALETTE.skyLow, light: 1, flat: true },
   stars: { floor: [0x2f5a5a, 0x2a5254, 0x335f5c], hill: [0x26484c, 0x203f44], path: 0xcfc6f0, fog: 0x2a2466, haze: 0x7a5cc8, top: 0x120d3a, low: 0x2b2275, light: 0.6 },
 };
+// Daylight colours for the Chords station: the light takes on the mood of the chord now playing.
+const BASE_LIGHT = { sky: new THREE.Color(0xe9f4ff), sun: new THREE.Color(0xfff0d6) };
+const WARM_LIGHT = { sky: new THREE.Color(0xffd48e), sun: new THREE.Color(0xffb45a) };
+const COOL_LIGHT = { sky: new THREE.Color(0x9cb0ff), sun: new THREE.Color(0x8aa2ff) };
 const LIFT = { x0: -9, x1: -0.5, y: 1.55 }; // boarding level and where the lift hill starts
 const EXIT = { run: 14, stop: 19, end: 25 }; // past the last note: brake run length, where the car stops, track end
 
@@ -422,6 +426,7 @@ export class World {
 
   // Rebuild everything that depends on the song.
   setSong(song) {
+    this.morph = null; this.pop = null;
     this.song = song; this.songVersion = (this.songVersion || 0) + 1;
     this.applyEnv(ENV_LOOK[song.env] ? song.env : 'meadow');
     disposeGroup(this.coaster); this.scene.remove(this.coaster);
@@ -799,8 +804,32 @@ export class World {
   }
 
   // ---- per frame ----
+  // Before / After in a station: show another version of the song. When only the melody differs the track
+  // morphs from the old shape into the new one; otherwise the new version rises into place.
+  morphTo(target, from) {
+    this.morph = null; this.setSong(target);
+    if (this.reducedMotion) return;
+    if (!from || from.bars !== target.bars || JSON.stringify(from.melody) === JSON.stringify(target.melody)) { this.pop = { t: 0 }; return; }
+    this.morph = { from: from.melody, target, t: 0, next: 0 }; this.morphStep(0);
+  }
+  morphStep(t) {
+    const tmp = { ...this.morph.target, morph: { from: this.morph.from, t } };
+    disposeGroup(this.coaster); this.scene.remove(this.coaster);
+    this.coaster = buildTrack(tmp, { tunnels: this.showTunnels !== false, env: ENV_LOOK[tmp.env] ? tmp.env : 'meadow' }); this.scene.add(this.coaster);
+    this.song = tmp;
+  }
   update(dt, beat, opts = {}) {
     this.beat = beat;
+    if (this.morph) {
+      const m = this.morph; m.t = Math.min(1, m.t + dt / 0.9);
+      if (m.t >= 1) { this.morph = null; this.setSong(m.target); }
+      else if (performance.now() >= m.next) { m.next = performance.now() + 60; this.morphStep(m.t * m.t * (3 - 2 * m.t)); }
+    }
+    if (this.pop) {
+      const q = this.pop; q.t = Math.min(1, q.t + dt / 0.55);
+      const e = 1 + 2.2 * Math.pow(q.t - 1, 3) + 1.2 * Math.pow(q.t - 1, 2); // ease out with a small overshoot
+      this.coaster.scale.y = 0.55 + 0.45 * e; if (q.t >= 1) { this.coaster.scale.y = 1; this.pop = null; }
+    }
     const song = this.song; if (!song) return;
     const len = totalBeats(song);
     const b = Math.max(0, Math.min(beat, len - 0.001));
@@ -865,6 +894,16 @@ export class World {
     const hazeTarget = !ch || this.mode === 'hub' ? this.baseHaze : new THREE.Color(ch.mood === 'bright' ? (this.env === 'stars' ? 0xd08cff : 0xffc98a) : (this.env === 'stars' ? 0x4f6bff : 0x9fb4ff));
     const before = this.haze.getHex(); this.haze.lerp(hazeTarget, this.reducedMotion ? 1 : Math.min(1, dt * 2.5));
     if (this.haze.getHex() !== before) this.sky.paint(this.haze);
+    // The bar now playing: its pool of light brightens and its chord sign grows (one smooth change per bar, never a flash).
+    // The daylight takes the chord's mood too: warm sunlight for bright chords, cool blue light for gentle ones.
+    const playBar = Math.floor(b / BEATS_PER_BAR), live = this.mode !== 'hub', ease = this.reducedMotion ? 1 : Math.min(1, dt * 4);
+    for (const m of this.coaster.userData.chordMarks || []) {
+      const on = live && m.bar === playBar;
+      m.pool.opacity += ((on ? 0.85 : 0.45) - m.pool.opacity) * ease;
+      const sc = m.sign.scale.x + ((on ? 2.8 : 2) - m.sign.scale.x) * ease; m.sign.scale.setScalar(sc);
+    }
+    const lightTo = ch && live ? (ch.mood === 'bright' ? WARM_LIGHT : COOL_LIGHT) : BASE_LIGHT, k2 = this.reducedMotion ? 1 : Math.min(1, dt * 2.5);
+    this.hemi.color.lerp(lightTo.sky, k2); this.sun.color.lerp(lightTo.sun, k2); this.chordLight = (this.chordLight ?? 1) + ((ch && live ? (ch.mood === 'bright' ? 1.15 : 0.78) : 1) - (this.chordLight ?? 1)) * k2;
 
     // Walker + guide in the park, on the winding path.
     if (this.walker) {
@@ -945,7 +984,7 @@ export class World {
     const cx = this.car.position.x;
     const inTunnel = this.mode === 'ride' && this.carAt == null && (this.coaster.userData.tunnels || []).some(t => cx > t.x0 - 1 && cx < t.x1 - 0.5);
     this.light += ((inTunnel ? 0.22 : 1) - this.light) * (this.reducedMotion ? 1 : Math.min(1, dt * 5));
-    this.hemi.intensity = 1.3 * this.light * (this.envLight || 1); this.sun.intensity = 2.4 * this.light * (this.envLight || 1);
+    this.hemi.intensity = 1.3 * this.light * (this.envLight || 1) * (this.chordLight ?? 1); this.sun.intensity = 2.4 * this.light * (this.envLight || 1) * (this.chordLight ?? 1);
     this.renderer.render(this.scene, this.camera);
     if (this.guideDock) this.renderDockedGuide();
     else if (this.guide.parent !== this.scene) { this.scene.add(this.guide); this.guide.rotation.set(0, 0, 0); }

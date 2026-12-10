@@ -405,3 +405,21 @@ dialog.game { max-height: calc(100vh - 32px); overflow-y: auto; }
 .note-bar:hover .note-grip::after, .note-bar.selected .note-grip::after, .note-bar.resizing .note-grip::after { opacity: 1; }
 @media (hover: none) { .note-grip::after { opacity: .7; } }
 .note-bar.resizing { box-shadow: 0 0 0 3px var(--star); z-index: 4; }
+/* Play from the start, beside Play/Pause */
+.restart-btn { padding-inline: 10px; display: inline-flex; align-items: center; justify-content: center; }
+.restart-btn svg { width: 18px; height: 18px; }
+/* Before / After: compare the coaster with how it was when you came into the station */
+.ab-toggle { display: inline-flex; border: 1.5px solid var(--ink); border-radius: 999px; overflow: hidden; box-shadow: var(--print); background: var(--cream); flex: none; }
+.ab-btn { border: 0; background: transparent; font: inherit; font-weight: 700; font-size: .85rem; padding: 6px 12px; min-height: 36px; cursor: pointer; color: var(--ink); }
+.ab-btn + .ab-btn { border-left: 1.5px solid var(--ink); }
+.ab-btn[aria-pressed="true"] { background: var(--ink); color: var(--cream); }
+.ab-btn[data-ab="before"][aria-pressed="true"] { background: #6B6690; }
+.ab-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -4px; box-shadow: inset 0 0 0 4px var(--star); }
+/* After a ride: what changed since the last ride */
+.ride-diff { margin: 10px 0 4px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--cream); }
+.ride-diff h3 { margin: 0 0 6px; font-size: 1rem; }
+.ride-diff ul { margin: 0; padding-left: 1.2em; }
+.ride-diff li { margin: 2px 0; }
+.chart-key { display: flex; gap: 16px; font-size: .8rem; color: var(--ink-2); margin-top: 4px; }
+.chart-key i { display: inline-block; width: 22px; height: 0; border-top: 3px solid #1B1540; vertical-align: middle; margin-right: 6px; opacity: .45; }
+.chart-key i.old { border-top: 3px dashed #E27A22; opacity: 1; }

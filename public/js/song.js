@@ -135,6 +135,8 @@ export function clampSong(raw) {
   const dr = s.drums || defaultDrums(); s.drums = { kick: cleanSteps(dr.kick), snare: cleanSteps(dr.snare), hat: cleanSteps(dr.hat) };
   s.remixOf = String(s.remixOf || '').slice(0, 30);
   s.title = String(s.title || '').slice(0, 40);
+  // The version from the last ride (compared after the next ride): clean it the same way, one level deep.
+  if (s.lastRide && typeof s.lastRide === 'object' && !s.lastRide.lastRide) { const r = clampSong({ ...s.lastRide, lastRide: { lastRide: 1 } }); delete r.lastRide; delete r.title; delete r.remixOf; s.lastRide = r; } else delete s.lastRide;
   const max = s.bars * BEATS_PER_BAR;
   s.melody = (Array.isArray(s.melody) ? s.melody : [])
     .map(n => ({ start: Math.round(Number(n.start) * 2) / 2, dur: Math.round(Number(n.dur) * 2) / 2, midi: Number(n.midi) }))

@@ -656,7 +656,7 @@ function noteIcon(beats) {
 }
 function openStation(id) {
   if (id === 'dynamics' && !P.seenDynamics) { P.seenDynamics = true; save(); }
-  station = id; selectedNote = null; world.carAt = null; world.seated = false; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song);
+  station = id; selectedNote = null; world.carAt = null; world.seated = false; focusKey = null; undoStack = []; future = []; entrySnapshot = S.cloneSong(P.song); abMode = 'after';
   if (id === 'tempo') triedTempos = new Set([P.song.bpm]);
   if (id === 'timbre') triedInstruments = new Set([P.song.instrument]);
   const st = stationById(id);
@@ -667,7 +667,7 @@ function openStation(id) {
   world.mode = P.settings.reducedMotion ? 'side' : (world.stationView || 'side'); syncViewBtn();
   refreshWorldSong(); engine.setSong(P.song); engine.loop = true; engine.onEnd = null;
   // The car waits at the start until the player changes something, then it starts running.
-  engine.stop(); engine.seek(0); waitForEdit = id !== 'platform'; syncPlayBtn();
+  engine.stop(); engine.seek(0); waitForEdit = id !== 'platform'; syncPlayBtn(); syncAB();
   renderStation();
   const seen = P.stations[id]?.toured;
   dock.start(seen ? [freeStep(`Welcome back to ${st.name}. Change anything you like. Press Hear the tips again for the walkthrough.`)] : SCRIPTS[id]());
@@ -820,7 +820,7 @@ function renderStation() {
   if (id === 'chords') {
     const sel = Math.min(chordBar, song.bars - 1);
     const dots = notes => notes.map(m => `<i style="background:${pitchStyle(m).color}" title="${noteName(m).replace(/\d/, '')}"></i>`).join('');
-    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Its notes paint the first sleeper of that bar, and the sky turns warm for bright chords and cool for gentle ones.</p>
+    body.innerHTML = `<p class="small">Pick a bar, then a chord. A chord is three notes played together under your melody. Under each bar with a chord a pool of light appears with the chord's name above it: warm gold for bright chords, cool blue for gentle ones. When that bar plays, its light glows and the sunlight and sky turn warm or cool with it.</p>
       <div class="bar-strip chord-bars" role="group" aria-label="Bars">${song.chords.map((c, bar) => `<button class="chord-bar ${bar === sel ? 'sel' : ''}" data-cbar="${bar}" aria-pressed="${bar === sel}">
         <span class="bar-name">Bar ${bar + 1}</span><b>${c ? esc(c) : 'None'}</b><span class="dots" aria-hidden="true">${c ? dots(CHORDS[c].notes) : ''}</span></button>`).join('')}</div>
       <h3 id="chord-pick-label">Chord for bar ${sel + 1}</h3>
@@ -971,12 +971,13 @@ function change(fn, msg) {
 let waitForEdit = false;
 function startOnEdit() { if (!waitForEdit) return; waitForEdit = false; if (!engine.playing) { engine.play(); syncPlayBtn(); } }
 function afterChange(msg) {
+  abMode = 'after'; // any edit goes back to your current version
   save(); refreshWorldSong(); engine.setSong(P.song); startOnEdit();
   if (S.silentSpans(P.song).length) award('silent-tunnel');
   if ([0, 2, 4, 5, 7, 9, 11].every(pc => P.song.melody.some(n => n.midi % 12 === pc))) award('full-scale');
   if (selectedNote && !P.song.melody.includes(selectedNote)) selectedNote = null;
   if (msg) announce(msg);
-  renderStation();
+  renderStation(); syncAB();
 }
 // Undo keeps every layer a station can change.
 const snap = () => JSON.stringify({ m: P.song.melody, b: P.song.bars, d: P.song.dyn, k: P.song.claps, c: P.song.chords, t: P.song.bpm, v: P.song.voices, i: P.song.instrument, s: P.song.beatSound, dm: P.song.drumMode, dr: P.song.drums });
@@ -1018,6 +1019,29 @@ function syncViewBtn() {
   const b = $('cc-view'); b.textContent = world.mode === 'side' ? 'Ride view' : 'Side view';
   b.setAttribute('aria-label', world.mode === 'side' ? 'Switch to ride view, behind the car' : 'Switch to side view of the whole track');
 }
+// Play from the start, whatever version is showing.
+$('cc-restart').addEventListener('click', () => { waitForEdit = false; engine.stop(); engine.play(0); syncPlayBtn(); announce('Playing from the start.'); });
+
+// Before / After: hear and see your coaster as it was when you came into this station, then with your changes.
+// Only one version shows at a time; switching morphs the track from one shape into the other.
+let abMode = 'after';
+const songKey = s => JSON.stringify({ m: s.melody, b: s.bars, d: s.dyn, k: s.claps, c: s.chords, t: s.bpm, v: s.voices, i: s.instrument, s: s.beatSound, dm: s.drumMode, dr: s.drums });
+function syncAB() {
+  const show = screen === 'station' && station !== 'platform' && !!entrySnapshot && songKey(entrySnapshot) !== songKey(P.song);
+  if (!show) abMode = 'after';
+  $('cc-ab').hidden = !show;
+  $('cc-ab').querySelectorAll('[data-ab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ab === abMode)));
+}
+function showVersion(mode) {
+  if (mode === abMode || !entrySnapshot) return;
+  abMode = mode;
+  const before = mode === 'before', target = before ? entrySnapshot : P.song;
+  world.morphTo(target, before ? P.song : entrySnapshot); engine.setSong(target);
+  waitForEdit = false; if (!engine.playing) engine.play();
+  syncPlayBtn(); syncAB();
+  announce(before ? 'Before: your coaster as it was when you came in.' : 'After: your coaster with your changes.');
+}
+$('cc-ab').querySelectorAll('[data-ab]').forEach(b => b.addEventListener('click', () => showVersion(b.dataset.ab)));
 function syncPlayBtn() { $('cc-play').textContent = engine.playing ? 'Pause' : 'Play'; }
 
 // ---------- sharing ----------
@@ -1127,7 +1151,32 @@ function syncRideView() { $('ride-view').textContent = world.mode === 'ride' ? '
 $('ride-exit').addEventListener('click', () => { world.clearExit(); engine.stop(); if (rideCtx.share) buildYourOwn(); else backToPark(); });
 
 // A picture of the song: the track profile drawn from the notes, plus four readings.
-function songPicture(song) {
+// What changed between two rides of the same coaster, in plain words (shown after a ride).
+const RIDE_FIELDS = ['bars', 'bpm', 'instrument', 'env', 'melody', 'dyn', 'claps', 'chords', 'voices', 'beatSound', 'drumMode', 'drums'];
+const rideCopy = song => S.cloneSong(Object.fromEntries(RIDE_FIELDS.map(k => [k, song[k]])));
+function songChanges(a, b) {
+  const out = [], bars = xs => (xs.length > 1 ? 'bars ' : 'bar ') + xs.map(x => x + 1).join(', ');
+  const diffBars = (x, y) => Array.from({ length: Math.min(x.length, y.length) }, (_, i) => i).filter(i => x[i] !== y[i]);
+  if (a.bars !== b.bars) out.push(`Song length: ${a.bars} → ${b.bars} bars.`);
+  const key = n => `${n.start}:${n.dur}:${n.midi}`, ka = new Set(a.melody.map(key)), kb = new Set(b.melody.map(key));
+  const changed = Math.max(b.melody.filter(n => !ka.has(key(n))).length, a.melody.filter(n => !kb.has(key(n))).length);
+  if (changed) out.push(`Notes: ${changed} note${changed > 1 ? 's' : ''} changed${a.melody.length !== b.melody.length ? ` (${a.melody.length} → ${b.melody.length} notes)` : ''}, so the track has a new shape.`);
+  if (a.bpm !== b.bpm) out.push(`Fast & Slow: ${a.bpm} → ${b.bpm} BPM, ${b.bpm > a.bpm ? 'faster' : 'slower'}.`);
+  const dd = diffBars(a.dyn, b.dyn);
+  if (dd.length) out.push(dd.length <= 3 ? `Loud & Soft: ${dd.map(i => `bar ${i + 1} ${DYNAMICS[a.dyn[i]].name.toLowerCase()} → ${DYNAMICS[b.dyn[i]].name.toLowerCase()}`).join(', ')}.` : `Loud & Soft: ${dd.length} bars changed.`);
+  if (a.beatSound !== b.beatSound) out.push(`Beat: ${a.beatSound === 'drums' ? 'drum kit' : 'claps'} → ${b.beatSound === 'drums' ? 'drum kit' : 'claps'}.`);
+  else if (JSON.stringify(a.claps) !== JSON.stringify(b.claps)) out.push(`Beat: ${a.claps.length} → ${b.claps.length} claps.`);
+  else if (a.drumMode !== b.drumMode || JSON.stringify(a.drums) !== JSON.stringify(b.drums)) out.push('Beat: a new drum pattern.');
+  const cd = diffBars(a.chords, b.chords), cn = c => c || 'none';
+  if (cd.length) out.push(cd.length <= 3 ? `Chords: ${cd.map(i => `bar ${i + 1} ${cn(a.chords[i])} → ${cn(b.chords[i])}`).join(', ')}.` : `Chords: ${cd.length} bars changed (${bars(cd.slice(0, 3))}…).`);
+  for (const v of VOICE_IDS) {
+    const x = a.voices?.[v] || '', y = b.voices?.[v] || '';
+    if (x !== y) out.push(`Voices: ${VOICES[v].label.toLowerCase()} ${!x ? 'added' : !y ? 'removed' : 'changed'}.`);
+  }
+  if (a.instrument !== b.instrument) out.push(`Timbre: ${INSTRUMENTS[a.instrument]?.label || a.instrument} → ${INSTRUMENTS[b.instrument]?.label || b.instrument}.`);
+  return out;
+}
+function songPicture(song, prev) {
   const W = 600, H = 190, padL = 44, padR = 14, padT = 16, padB = 30;
   const len = S.totalBeats(song), lo = SCALE[0], hi = SCALE.at(-1);
   const X = b => padL + (b / len) * (W - padL - padR);
@@ -1135,6 +1184,8 @@ function songPicture(song) {
   const yOfHeight = h => { const m = (h - 3) / 0.42 + 60; return Y(m); };
   let path = '';
   for (let b = 0; b <= len; b += 0.125) path += `${b ? 'L' : 'M'}${X(b).toFixed(1)} ${yOfHeight(heightAt(song, Math.min(b, len - 0.001))).toFixed(1)}`;
+  let oldPath = '';
+  if (prev && prev.bars === song.bars && JSON.stringify(prev.melody) !== JSON.stringify(song.melody)) for (let b = 0; b <= len; b += 0.125) oldPath += `${b ? 'L' : 'M'}${X(b).toFixed(1)} ${yOfHeight(heightAt(prev, Math.min(b, len - 0.001))).toFixed(1)}`;
   const bars = Array.from({ length: song.bars + 1 }, (_, i) => `<line x1="${X(i * 4)}" x2="${X(i * 4)}" y1="${padT}" y2="${H - padB}" stroke="#ECEBF2" stroke-width="1.5"/>`).join('');
   const notes = song.melody.map(n => `<line x1="${X(n.start) + 1.5}" x2="${X(n.start + n.dur) - 1.5}" y1="${Y(n.midi)}" y2="${Y(n.midi)}" stroke="${pitchStyle(n.midi).color}" stroke-width="7" stroke-linecap="round"/>`).join('');
   const yLabels = [60, 72, 84].map(m => `<text x="${padL - 8}" y="${Y(m) + 4}" text-anchor="end" font-size="12" font-weight="700" fill="#4A4470">${noteName(m)}</text>`).join('');
@@ -1148,8 +1199,10 @@ function songPicture(song) {
   return `<div class="chart-head"><button type="button" class="btn ghost small-btn" id="dlg-play" aria-pressed="false">Play song</button><span class="small" id="dlg-play-time" aria-hidden="true"></span></div>
     <svg class="summary-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Your song as a track: ${esc(describeSong(song))}" data-x0="${padL}" data-x1="${W - padR}" data-len="${len}">
     ${bars}${yLabels}${xLabels}
+    ${oldPath ? `<path d="${oldPath}" fill="none" stroke="#E27A22" stroke-width="2.5" stroke-dasharray="7 5"/>` : ''}
     <path d="${path}" fill="none" stroke="#1B1540" stroke-width="2.5" stroke-dasharray="1 0" opacity=".35"/>
     ${notes}<line class="playhead" x1="${padL}" x2="${padL}" y1="${padT - 6}" y2="${H - padB + 4}" stroke="#1B91F8" stroke-width="3" stroke-linecap="round" visibility="hidden"/></svg>
+    ${oldPath ? '<div class="chart-key" aria-hidden="true"><span><i></i>Track now</span><span><i class="old"></i>Track on your last ride</span></div>' : ''}
     <div class="stat-row">${stats.map(([l, v, icon]) => `<div class="stat"><svg viewBox="0 0 28 28" aria-hidden="true">${icon}</svg><b>${v}</b><span>${l}</span></div>`).join('')}</div>`;
 }
 // The end-of-ride chart can play the finished song; a line runs across the chart with the music.
@@ -1187,12 +1240,18 @@ function endRide() {
 function rideAgain() { world.clearExit(); $('ride-pause').disabled = false; $('ride-pause').textContent = 'Pause'; engine.stop(); engine.play(0); }
 function rideSummary() {
   if (rideCtx.share) return buildYourOwn();
+  // Compare with the last ride of this coaster, then remember this one for next time.
+  const prev = P.song.lastRide?.melody ? P.song.lastRide : null, changes = prev ? songChanges(prev, P.song) : [];
+  P.song.lastRide = rideCopy(P.song);
+  const diffHtml = !prev ? '' : changes.length
+    ? `<div class="ride-diff"><h3>Since your last ride</h3><ul>${changes.map(c => `<li>${esc(c)}</li>`).join('')}</ul></div>`
+    : '<p class="small ride-diff">Nothing changed since your last ride. Change something at a station, then ride again to hear the difference.</p>';
   const first = !P.song.rode, tutorial = !veteran();
   P.stations.platform = { ...(P.stations.platform || {}), rode: true, done: true }; P.song.rode = true; markDone('platform'); save(); award('first-ride');
   if (tutorial) return tutorialSummary();
   if (first) toast('Test ride done! Every station of this coaster is open now. Visit them in any order.');
   // After the ride: name it, share it, keep it.
-  dialog('That was your song!', songPicture(P.song) + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>
+  dialog('That was your song!', songPicture(P.song, prev) + diffHtml + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>
     <label class="field" for="song-title">Name your song (optional)</label>
     <input id="song-title" class="text-input" maxlength="30" value="${esc(P.song.title)}" placeholder="Untitled">
     <div id="dlg-share"></div>`, [

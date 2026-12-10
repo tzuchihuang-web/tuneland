@@ -82,8 +82,12 @@
   <section id="screen-station" class="screen station-screen" aria-labelledby="station-title" hidden>
     <div class="coaster-controls" role="group" aria-label="Coaster preview">
       <button id="cc-play" class="btn primary small-btn">Play</button>
+      <button id="cc-restart" class="btn ghost small-btn restart-btn" aria-label="Play from the start" title="Play from the start"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="2.6" height="12" rx="1" fill="currentColor"/><path d="M16 4.6v10.8a.8.8 0 0 1-1.25.66L7.4 10.66a.8.8 0 0 1 0-1.32l7.35-5.4A.8.8 0 0 1 16 4.6z" fill="currentColor"/></svg></button>
       <label class="scrub"><span class="visually-hidden">Car position</span><input id="cc-scrub" type="range" min="0" max="32" step="0.5" value="0"></label>
       <span id="cc-time" class="time">Bar 1, beat 1</span>
+      <div id="cc-ab" class="ab-toggle" role="group" aria-label="Compare your coaster with how it was when you came in" hidden>
+        <button type="button" class="ab-btn" data-ab="before" aria-pressed="false">Before</button><button type="button" class="ab-btn" data-ab="after" aria-pressed="true">After</button>
+      </div>
       <button id="cc-view" class="btn ghost small-btn">Ride view</button>
     </div>
     <div class="station-panel">

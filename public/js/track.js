@@ -8,7 +8,11 @@ const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t
 
 // Height of the rail at a beat. The climb to a new note finishes exactly at the note's onset,
 // so you reach the new height when you hear the new note. Rests hold the previous height.
-export function heightAt(song, beat) { return heightOf(song.melody, beat, pitchY); }
+export function heightAt(song, beat) {
+  // While switching between Before and After the track morphs: heights blend from the old melody to the new one.
+  if (song.morph) { const a = heightOf(song.morph.from, beat, pitchY), b = heightOf(song.melody, beat, pitchY); return a + (b - a) * song.morph.t; }
+  return heightOf(song.melody, beat, pitchY);
+}
 // Same rule for any line of notes (melody or a voice), with its own pitch-to-height mapping.
 export function heightOf(mel, beat, yOf) {
   if (!mel.length) return yOf(BASE_PITCH);
@@ -230,8 +234,32 @@ export function buildTrack(song, opts = {}) {
     const post = cyl(0.06, 0.06, 0.7, colr, 6); post.position.set(a.x, a.y + 0.2, -1.15);
     group.add(tile, post);
   }
+  // Chords: each bar with a chord gets a pool of light on the ground under it (warm gold for bright chords,
+  // cool blue for gentle ones) and a floating sign with the chord's name. The world makes the playing bar glow.
+  const chordMarks = [];
+  for (let bar = 0; bar < song.bars; bar++) {
+    const id = (song.chords || [])[bar], ch = CHORDS[id]; if (!ch) continue;
+    const bright = ch.mood === 'bright', x0 = bar * BEATS_PER_BAR * BEAT_LEN, w = BEATS_PER_BAR * BEAT_LEN;
+    const poolMat = new THREE.MeshBasicMaterial({ color: bright ? 0xffb43c : 0x5d7dff, transparent: true, opacity: 0.45, depthWrite: false });
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.4, 14).rotateX(-Math.PI / 2), poolMat); pool.position.set(x0 + w / 2, 0.12, 0); pool.renderOrder = 1; group.add(pool);
+    let top = 0; for (let b = 0; b <= BEATS_PER_BAR; b += 0.5) top = Math.max(top, at(Math.min(len - 0.001, bar * BEATS_PER_BAR + b)).y);
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: chordTexture(id, bright), transparent: true }));
+    sign.position.set(x0 + w / 2, top + 3.4, 0); sign.scale.setScalar(2); group.add(sign);
+    chordMarks.push({ bar, pool: poolMat, sign, bright });
+  }
+  group.userData.chordMarks = chordMarks;
   group.userData.length = len;
   return group;
+}
+const chordCache = new Map();
+function chordTexture(id, bright) {
+  if (chordCache.has(id)) return chordCache.get(id);
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = bright ? '#FFC24A' : '#6F8BFF'; g.strokeStyle = '#1F2A44'; g.lineWidth = 7;
+  g.beginPath(); g.arc(64, 64, 56, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = bright ? '#1F2A44' : '#FFFFFF'; g.font = `bold ${id.length > 1 ? 50 : 62}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(id, 64, 68);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; chordCache.set(id, t); return t;
 }
 
 export function disposeGroup(g) {
