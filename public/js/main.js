@@ -682,13 +682,13 @@ function renderStation() {
       <button class="btn ghost small-btn" id="clear-mel">Clear all notes</button></div>
       <div class="toolbar len-bar" id="len-buttons" role="group" aria-label="Note length${sel ? ' of the selected note' : ' for new notes'}">${LENGTHS.map((l, i) => `<button class="btn ghost small-btn len-btn" data-len="${l.beats}" aria-pressed="${cur === l.beats}" aria-keyshortcuts="${i + 1}">${noteIcon(l.beats)}<span><b>${l.name}</b> ${l.detail}</span></button>`).join('')}
       <button class="btn ghost small-btn" id="rm-note" ${sel ? '' : 'disabled'} aria-keyshortcuts="Delete">Remove note (rest)</button></div>
-      <p class="small" id="sel-info">${sel ? `Selected: ${noteName(sel.midi)} at ${beatLabel(sel.start)}, ${lengthWords(sel.dur)}. Pick a length to change it, or pick the note again to remove it.` : `Pick a square to place a note ${lengthWords(brushLen)} long. Pick a note to select it.`}</p>
+      <p class="small" id="sel-info">${sel ? `Selected: ${noteName(sel.midi)} at ${beatLabel(sel.start)}, ${lengthWords(sel.dur)}. Drag its right edge or pick a length to change it, or pick the note again to remove it.` : `Pick a square to place a note ${lengthWords(brushLen)} long. Pick a note to select it. Drag a note's right edge to make it longer or shorter.`}</p>
       <div id="grid"></div>`;
     body.querySelectorAll('[data-bars]').forEach(b => b.addEventListener('click', () => change(() => S.setBars(song, +b.dataset.bars), `Song is now ${b.dataset.bars} bars long.`)));
     $('clear-mel').addEventListener('click', () => change(() => { song.melody = []; }, 'All notes cleared. The track is flat.'));
     body.querySelectorAll('[data-len]').forEach(b => b.addEventListener('click', () => setLen(+b.dataset.len)));
     $('rm-note').addEventListener('click', removeSelected);
-    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 0.5, colW: fitCol(), selected: sel, focusKey, onCell: ({ midi, beat }) => {
+    const g = renderGrid($('grid'), song, { scale: gridScale(), res: 0.5, colW: fitCol(), selected: sel, focusKey, onResize: resizeNote, onCell: ({ midi, beat }) => {
       focusKey = { midi, beat };
       const hit = S.noteAt(song, beat);
       // The selected note, picked again: take it away.
@@ -935,6 +935,17 @@ function setLen(beats) {
   announce(`${noteName(n.midi)} now lasts ${lengthWords(n.dur)}.`);
   dock.emit('length', { dur: n.dur });
 }
+// Dragging a note's edge (or Shift + arrow keys on the selected note): any length in half beats, up to the next note.
+function resizeNote(n, dur) {
+  const song = P.song, nextStart = Math.min(...song.melody.filter(o => o.start > n.start).map(o => o.start), S.totalBeats(song));
+  dur = Math.max(0.5, Math.min(dur, nextStart - n.start));
+  selectedNote = n; focusKey = { midi: n.midi, beat: n.start };
+  if (dur === n.dur) { renderStation(); return announce(`${noteName(n.midi)} lasts ${lengthWords(n.dur)}.`); }
+  change(() => S.setLength(song, n, dur), null);
+  engine.playNote(n.midi, n.dur * 60 / song.bpm); engine.seek(Math.max(0, n.start - 1));
+  announce(`${noteName(n.midi)} now lasts ${lengthWords(n.dur)}.`);
+  dock.emit('length', { dur: n.dur });
+}
 function removeSelected() {
   const n = selectedNote; if (!n) return;
   change(() => S.removeNote(P.song, n), `Removed ${noteName(n.midi)}. That stretch is now a rest.`);
@@ -945,6 +956,7 @@ document.addEventListener('keydown', e => {
   const num = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5 }[e.code];
   if (num !== undefined) { e.preventDefault(); setLen(LENGTHS[num].beats); }
   if ((e.code === 'Delete' || e.code === 'Backspace') && selectedNote) { e.preventDefault(); removeSelected(); }
+  if (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && selectedNote) { e.preventDefault(); resizeNote(selectedNote, selectedNote.dur + (e.key === 'ArrowRight' ? 0.5 : -0.5)); }
 });
 
 function change(fn, msg) {

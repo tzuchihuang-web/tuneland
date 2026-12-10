@@ -399,3 +399,9 @@ dialog.game { max-height: calc(100vh - 32px); overflow-y: auto; }
 .cup-bars .field { margin: 0; }
 .cup-bars select { min-height: 40px; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--cream); padding: 4px 8px; font: inherit; color: var(--ink); }
 @media (max-width: 760px) { dialog.game { margin: auto 12px 12px; } }
+/* Resize handle on each note: drag the right edge to make the note longer or shorter. */
+.note-grip { position: absolute; top: 0; right: 0; width: 12px; height: 100%; cursor: ew-resize; pointer-events: auto; touch-action: none; z-index: 3; }
+.note-grip::after { content: ''; position: absolute; top: 5px; bottom: 5px; right: 3px; width: 3px; border-radius: 2px; background: rgba(255,255,255,.85); box-shadow: 0 0 0 1px var(--ink); opacity: 0; transition: opacity .12s; }
+.note-bar:hover .note-grip::after, .note-bar.selected .note-grip::after, .note-bar.resizing .note-grip::after { opacity: 1; }
+@media (hover: none) { .note-grip::after { opacity: .7; } }
+.note-bar.resizing { box-shadow: 0 0 0 3px var(--star); z-index: 4; }

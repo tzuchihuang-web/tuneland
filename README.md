@@ -34,7 +34,7 @@ With it, progress syncs to an anonymous account, share links are short (`#/c/<id
 
 | Station | What you change | What it changes on the coaster |
 | --- | --- | --- |
-| Notes | Pitch and length of each note (eighth to whole notes, dotted values) and rests | Track height and length of each stretch |
+| Notes | Pitch and length of each note (eighth to whole notes, dotted values) and rests; drag a note's right edge, or press Shift + Left/Right on the selected note, to make it any length in half beats up to the next note | Track height and length of each stretch |
 | Fast & Slow | Tempo (60–160 BPM) | Car speed, how fast trees sway (stars twinkle) |
 | Loud & Soft | Each bar soft, medium or loud | Trees, rabbits, boats, the Milky Way; long rests become tunnels |
 | Beat | Claps or a drum kit, or your own kick/snare/hi-hat pattern | Lamps beside the track (constellations at night) |

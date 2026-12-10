@@ -53,7 +53,7 @@ export function renderGrid(root, song, opts) {
     const t = e.target.closest('.cell'); if (!t) return;
     let r = +t.dataset.r, c = +t.dataset.c;
     const moves = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Home: [0, -c], End: [0, cols - 1 - c] };
-    if (!moves[e.key]) return;
+    if (!moves[e.key] || (e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))) return;
     e.preventDefault();
     r = Math.max(0, Math.min(rows.length - 1, r + moves[e.key][0])); c = Math.max(0, Math.min(cols - 1, c + moves[e.key][1]));
     t.tabIndex = -1; const n = cells[r * cols + c]; n.tabIndex = 0; n.focus();
@@ -70,7 +70,30 @@ export function renderGrid(root, song, opts) {
     bar.style.width = (n.dur / res) * colW - 3 + 'px';
     bar.textContent = st.symbol;
     if (n === selected) bar.classList.add('selected');
+    if (opts.onResize) addGrip(bar, n);
     grid.append(bar);
+  }
+  // Drag a note's right edge to make it longer or shorter, in half-beat steps.
+  // It stops at the next note, so stretching never swallows another note.
+  function addGrip(bar, n) {
+    const grip = el('span', 'note-grip'); bar.append(grip);
+    grip.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation(); grip.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, w0 = (n.dur / res) * colW;
+      const max = Math.min(...song.melody.filter(o => o.start > n.start).map(o => o.start), totalBeats(song)) - n.start;
+      let dur = n.dur; bar.classList.add('resizing');
+      const move = ev => {
+        dur = Math.max(res, Math.min(max, Math.round((w0 + ev.clientX - x0) / colW) * res));
+        bar.style.width = (dur / res) * colW - 3 + 'px';
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        bar.classList.remove('resizing');
+        opts.onResize(n, dur);
+      };
+      grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+    });
+    grip.addEventListener('click', e => e.stopPropagation());
   }
   scroll.append(bars, grid);
   wrap.append(labels, scroll);
