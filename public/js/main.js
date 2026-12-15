@@ -471,6 +471,8 @@ function syncMapHud() {
   // Inside a coaster's area the station route shows; out on the plaza you get the map instead.
   const here = world.plotHere();
   $('station-nav').hidden = !here;
+  // The walk bar (Previous stop / Next stop) belongs to a coaster too, so it goes away on the plaza.
+  document.querySelector('.walk-bar').hidden = !here;
   if (here && here.zone !== navZone) { navZone = here.zone; renderNav(); }
 }
 // Fly to a place given in park coordinates.
@@ -1196,7 +1198,7 @@ function songPicture(song, prev) {
     ['Tempo (BPM)', song.bpm, '<path d="M9 25L13 4h2l4 21z" fill="none" stroke="#1B1540" stroke-width="2.5"/><path d="M14 18l7-10" stroke="#1F63F2" stroke-width="2.5"/>'],
     ['Long notes', song.melody.filter(n => n.dur >= 2).length, '<rect x="3" y="11" width="22" height="7" rx="3" fill="#1F63F2"/><rect x="3" y="21" width="7" height="5" rx="2" fill="#1B1540"/>'],
   ];
-  return `<div class="chart-head"><button type="button" class="btn ghost small-btn" id="dlg-play" aria-pressed="false">Play song</button><span class="small" id="dlg-play-time" aria-hidden="true"></span></div>
+  return `<div class="chart-head"><button type="button" class="btn ghost small-btn" id="dlg-play" aria-pressed="false">Play song</button><button type="button" class="btn ghost small-btn" id="dlg-download">Download</button><span class="small" id="dlg-play-time" aria-hidden="true"></span></div>
     <svg class="summary-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Your song as a track: ${esc(describeSong(song))}" data-x0="${padL}" data-x1="${W - padR}" data-len="${len}">
     ${bars}${yLabels}${xLabels}
     ${oldPath ? `<path d="${oldPath}" fill="none" stroke="#E27A22" stroke-width="2.5" stroke-dasharray="7 5"/>` : ''}
@@ -1230,6 +1232,19 @@ function wireChartPlayer(song) {
     tick();
   });
   $('dlg').addEventListener('close', () => stop(false), { once: true });
+  // Download: the whole song made into a WAV file, named after the song.
+  const dl = $('dlg-download');
+  dl?.addEventListener('click', async () => {
+    dl.disabled = true; dl.textContent = 'Preparing…';
+    try {
+      const blob = await engine.renderWav(song);
+      const a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = `${(song.title || 'Untitled').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'song'}.wav`;
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+      announce('Your song is downloading.');
+    } catch { toast('The song could not be made into a file. Try again.'); }
+    dl.disabled = false; dl.textContent = 'Download';
+  });
 }
 // The music is over: the car rolls onto the exit platform, you step out, and then the summary opens.
 function endRide() {
@@ -1251,9 +1266,8 @@ function rideSummary() {
   if (tutorial) return tutorialSummary();
   if (first) toast('Test ride done! Every station of this coaster is open now. Visit them in any order.');
   // After the ride: name it, share it, keep it.
-  dialog('That was your song!', songPicture(P.song, prev) + diffHtml + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music.</p>
-    <label class="field" for="song-title">Name your song (optional)</label>
-    <input id="song-title" class="text-input" maxlength="30" value="${esc(P.song.title)}" placeholder="Untitled">
+  dialog('That was your song!', `<label class="field" for="song-title">Name your song (optional)</label>
+    <input id="song-title" class="text-input" maxlength="30" value="${esc(P.song.title)}" placeholder="Untitled">` + songPicture(P.song, prev) + diffHtml + `<p class="small">Each colored bar is a note: its height is the pitch, its length is how long it lasts. The grey line is the track you just rode. Press Play song to hear it again while a blue line follows the music, or Download to keep it as a sound file.</p>
     <div id="dlg-share"></div>`, [
     { label: 'Ride again', run: rideAgain },
     { label: 'Back to the park', run: backToPark },
@@ -1338,22 +1352,44 @@ $('btn-badges').addEventListener('click', openBadges);
 // ---------- menu ----------
 $('btn-menu').addEventListener('click', openMenu);
 function openMenu() {
-  const mine = P.coasters.length ? `<ul class="list">${P.coasters.map((c, i) => `<li><b>${esc(c.title || 'Untitled')}</b><br><span class="small">${c.bars} bars, ${c.melody.length} notes, ${c.bpm} BPM</span><div class="row"><button class="btn ghost small-btn" data-load="${i}">Load</button>${existingShare(c) ? `<button class="btn ghost small-btn" data-copy="${esc(existingShare(c))}">Copy link</button>` : ''}<button class="btn ghost small-btn" data-del="${i}">Delete</button></div></li>`).join('')}</ul>` : '<p class="small">No saved coasters yet. Use Save to My coasters at the Platform.</p>';
+  // One row per coaster: the one you are building first, then the rest of My coasters. Each can be renamed and moved.
+  const envSelect = (id, cur, label) => `<select id="${id}" class="env-select">${Object.entries(ENVIRONMENTS).map(([k, e]) => `<option value="${k}" ${cur === k ? 'selected' : ''} ${envLocked(e) && cur !== k ? 'disabled' : ''}>${esc(e.label)}${envLocked(e) ? ' (locked: save three coasters)' : ''}</option>`).join('')}</select>`;
+  const row = (c, key, now) => `<li class="coaster-row${now ? ' now' : ''}" data-key="${key}">
+      <div class="coaster-edit"><div><label class="field" for="cn-${key}">Name</label><input id="cn-${key}" class="text-input" maxlength="30" value="${esc(c.title || '')}" placeholder="Untitled"></div>
+      <div><label class="field" for="ce-${key}">Environment</label>${envSelect('ce-' + key, c.env || 'meadow', c.title || 'Untitled')}</div></div>
+      <p class="small">${now ? '<b>Building now.</b> ' : ''}${c.bars} bars, ${c.melody.length} notes, ${c.bpm} BPM${now && !c.saved ? '. Not in My coasters yet.' : ''}</p>
+      <div class="row">${now ? '' : `<button class="btn ghost small-btn" data-load="${key}">Load</button>`}${existingShare(c) ? `<button class="btn ghost small-btn" data-copy="${esc(existingShare(c))}">Copy link</button>` : ''}${now && !c.saved ? '<button class="btn ghost small-btn" id="menu-keep">Save to My coasters</button>' : ''}${c.saved && P.coasters.some(x => x.saved === c.saved) ? `<button class="btn ghost small-btn" data-del="${P.coasters.findIndex(x => x.saved === c.saved)}">Delete</button>` : (!now ? `<button class="btn ghost small-btn" data-del="${key}">Delete</button>` : '')}</div></li>`;
+  const rest = P.coasters.map((c, i) => ({ c, i })).filter(({ c }) => !(P.song.saved && c.saved === P.song.saved));
   const d = dialog('Menu', `
-    <h3>Settings</h3>
-    <label class="switch"><input type="checkbox" id="set-rm" ${P.settings.reducedMotion ? 'checked' : ''}> Reduce motion (rides use the side view)</label>
+    <section class="menu-block" aria-labelledby="mb-1"><h3 id="mb-1">Sound and motion</h3>
     <label class="switch"><input type="checkbox" id="set-mute" ${P.settings.muted ? 'checked' : ''}> Mute sound</label>
+    <label class="switch"><input type="checkbox" id="set-rm" ${P.settings.reducedMotion ? 'checked' : ''}> Reduce motion (rides use the side view)</label>
     <div class="level-row"><label class="field" for="set-music-vol">Park music volume</label><input id="set-music-vol" type="range" min="0" max="100" step="5" value="${parkLevel('musicVol')}" aria-valuetext="${parkLevel('musicVol')} percent"><output id="set-music-out" for="set-music-vol">${parkLevel('musicVol')}%</output></div>
     <div class="level-row"><label class="field" for="set-crowd-vol">Crowd sounds volume (screams and cheers from the rides)</label><input id="set-crowd-vol" type="range" min="0" max="100" step="5" value="${parkLevel('crowdVol')}" aria-valuetext="${parkLevel('crowdVol')} percent"><output id="set-crowd-out" for="set-crowd-vol">${parkLevel('crowdVol')}%</output></div>
-    <p class="small">Park sounds play in the park and stop while your own song plays. Set a slider to 0 to turn it off.</p>
-    <fieldset class="inline-choice"><legend>Where your coaster runs</legend>${Object.entries(ENVIRONMENTS).map(([id, e]) => `<label class="mini-choice"><input type="radio" name="menu-env" value="${id}" ${P.song.env === id ? 'checked' : ''} ${envLocked(e) ? 'disabled' : ''}><span>${esc(e.label)}${envLocked(e) ? ' (locked: save three coasters)' : ''}</span></label>`).join('')}</fieldset>
-    <h3>My coasters</h3><div class="row"><button class="btn primary small-btn" id="menu-new">Start a new coaster</button>${existingShare() ? `<button class="btn ghost small-btn" data-copy="${esc(existingShare())}">Copy link to the coaster you're building</button>` : ''}</div>${mine}
-    <h3>Save code</h3><p class="small">Your progress is saved in this browser. Copy this code to keep a backup or move to another device.</p>
+    <p class="small">Park sounds play in the park and stop while your own song plays. Set a slider to 0 to turn it off.</p></section>
+    <section class="menu-block" aria-labelledby="mb-2"><h3 id="mb-2">My coasters</h3>
+    <ul class="list coaster-list">${row(P.song, 'now', true)}${rest.map(({ c, i }) => row(c, i, false)).join('')}</ul>
+    <div class="row"><button class="btn primary small-btn" id="menu-new">Start a new coaster</button></div></section>
+    <section class="menu-block" aria-labelledby="mb-3"><h3 id="mb-3">Save code</h3><p class="small">Your progress is saved in this browser. Copy this code to keep a backup or move to another device.</p>
     <textarea id="code-out" class="code-box" readonly aria-label="Your save code">${esc(store.saveCode(P))}</textarea>
     <div class="row"><button class="btn ghost small-btn" id="code-copy">Copy save code</button></div>
     <label class="field" for="code-in">Restore from a save code</label><textarea id="code-in" class="code-box"></textarea>
-    <div class="row"><button class="btn ghost small-btn" id="code-load">Restore</button><button class="btn ghost small-btn" id="start-over">Start over</button></div>`,
+    <div class="row"><button class="btn ghost small-btn" id="code-load">Restore</button><button class="btn ghost small-btn" id="start-over">Start over</button></div></section>`,
   [{ label: 'Close', primary: true }]);
+  // Rename and move: the coaster you are building, or one in My coasters.
+  const target = key => key === 'now' ? P.song : P.coasters[+key];
+  const redraw = () => { if (screen === 'hub') { refreshWorldSong(); lastNear = undefined; } };
+  d.querySelectorAll('.coaster-row').forEach(li => {
+    const key = li.dataset.key;
+    $('cn-' + key).addEventListener('input', e => { target(key).title = store.cleanText(e.target.value, 30); save(); });
+    $('cn-' + key).addEventListener('change', redraw);
+    $('ce-' + key).addEventListener('change', e => {
+      const c = target(key), env = e.target.value; c.env = env;
+      if (key === 'now') { P.env = env; if (station) engine.setSong(P.song); }
+      save(); redraw(); toast(`“${c.title || 'Untitled'}” now runs in: ${ENVIRONMENTS[env].label}.`);
+    });
+  });
+  $('menu-keep')?.addEventListener('click', () => { keepCoaster(); d.close(); openMenu(); });
   $('set-rm').addEventListener('change', e => { P.settings.reducedMotion = e.target.checked; world.reducedMotion = e.target.checked; document.body.classList.toggle('reduced-motion', e.target.checked); if (e.target.checked && world.mode === 'ride') { world.mode = 'side'; syncViewBtn(); } save(); });
   $('set-mute').addEventListener('change', e => { P.settings.muted = e.target.checked; engine.setMuted(e.target.checked); syncSoundBtn(); save(); });
   for (const [id, key] of [['set-music', 'musicVol'], ['set-crowd', 'crowdVol']]) {
@@ -1361,7 +1397,6 @@ function openMenu() {
     $(id + '-vol').addEventListener('change', () => save());
   }
   d.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => copyText(b.dataset.copy)));
-  d.querySelectorAll('input[name=menu-env]').forEach(r => r.addEventListener('change', () => { P.env = r.value; P.song.env = r.value; save(); refreshWorldSong(); if (station) engine.setSong(P.song); toast(`Your coaster now runs in: ${ENVIRONMENTS[r.value].label}.`); }));
   $('menu-new').addEventListener('click', () => newCoaster());
   $('code-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('code-out').value); toast('Save code copied.'); } catch { $('code-out').select(); } });
   $('code-load').addEventListener('click', () => { try { P = store.restoreCode($('code-in').value); save(); d.close(); toast('Progress restored.'); goHub(); } catch (err) { toast(err.message || 'That code did not work.'); } });

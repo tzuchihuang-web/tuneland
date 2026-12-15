@@ -121,6 +121,21 @@ export class Engine {
   }
   rawBeat() { return this.playing ? this.anchorBeat + (this.ctx.currentTime - this.anchorTime) * this.song.bpm / 60 : this.anchorBeat; }
 
+  // Render the whole song once, off screen, into a 16-bit stereo WAV file.
+  async renderWav(song) {
+    await this.loadFor(song);
+    const spb = 60 / song.bpm, len = totalBeats(song), rate = 44100;
+    const off = new OfflineAudioContext(2, Math.ceil((len * spb + 2.5) * rate), rate);
+    const keep = { ctx: this.ctx, master: this.master, song: this.song, voices: this.voices, anchorTime: this.anchorTime, anchorBeat: this.anchorBeat, scheduledUntil: this.scheduledUntil, loop: this.loop };
+    // Swap in the offline context just long enough to schedule every note (no await in between), then swap back.
+    try {
+      this.ctx = off; this.master = off.createGain(); this.master.gain.value = this.volume; this.master.connect(off.destination);
+      this.voices = new Set(); this.song = song; this.anchorTime = 0.05; this.anchorBeat = 0; this.scheduledUntil = 0; this.loop = false;
+      this.fill(len, true);
+    } finally { Object.assign(this, keep); }
+    return wavBlob(await off.startRendering());
+  }
+
   async play(fromBeat = null) {
     await this.unlock(); await this.loadFor(this.song);
     if (fromBeat !== null) this.anchorBeat = fromBeat;
@@ -143,7 +158,11 @@ export class Engine {
   schedule() {
     if (!this.playing) return;
     const song = this.song, spb = 60 / song.bpm, len = totalBeats(song);
-    const horizon = this.rawBeat() + 0.15 / spb;
+    this.fill(this.rawBeat() + 0.15 / spb);
+  }
+  // Schedule every note up to a beat. Offline (for a download) the song simply stops at its end.
+  fill(horizon, offline = false) {
+    const song = this.song, spb = 60 / song.bpm, len = totalBeats(song);
     while (this.scheduledUntil < horizon) {
       const from = this.scheduledUntil, to = Math.min(horizon, Math.floor(from / len + 1) * len);
       const lap = Math.floor(from / len) * len;
@@ -174,6 +193,7 @@ export class Engine {
       });
       this.scheduledUntil = to;
       if (!this.loop && to >= len) {
+        if (offline) break;
         const endIn = (len - this.rawBeat()) * spb;
         clearInterval(this.timer);
         setTimeout(() => { if (this.playing) { this.anchorBeat = len; this.playing = false; this.onEnd && this.onEnd(); } }, Math.max(0, endIn * 1000 + 600));
@@ -181,6 +201,18 @@ export class Engine {
       }
     }
   }
+}
+
+function wavBlob(buf) {
+  const ch = buf.numberOfChannels, n = buf.length, data = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) data.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); data.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  data.setUint32(16, 16, true); data.setUint16(20, 1, true); data.setUint16(22, ch, true); data.setUint32(24, buf.sampleRate, true);
+  data.setUint32(28, buf.sampleRate * ch * 2, true); data.setUint16(32, ch * 2, true); data.setUint16(34, 16, true);
+  str(36, 'data'); data.setUint32(40, n * ch * 2, true);
+  const chans = Array.from({ length: ch }, (_, c) => buf.getChannelData(c));
+  for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) { const v = Math.max(-1, Math.min(1, chans[c][i])); data.setInt16(o, v < 0 ? v * 0x8000 : v * 0x7fff, true); }
+  return new Blob([data], { type: 'audio/wav' });
 }
 
 // Park music: a light, bouncy original loop for the park and the setup screens, plus now and then the far-off
