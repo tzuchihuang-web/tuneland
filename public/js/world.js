@@ -416,6 +416,35 @@ export class World {
     this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
+  // The title screen's moving park: extra cars full of riders behind yours, and every ride on the plaza.
+  setAttract(looks) {
+    for (const c of this.attractCars || []) { this.scene.remove(c); disposeGroup(c); }
+    this.attractCars = [];
+    this.attract = !!looks; this.minRides = looks ? RIDES.length : 0; this.attractPlaced = false; this.ridesKey = null;
+    if (!looks) return;
+    this.attractView = { yaw: 0.6, dist: 120, h: 42, mix: 0.62, lookY: 16, side: -14 };
+    for (const look of looks) {
+      const car = buildCar(['#FF6B8B', '#4B78DB', '#2FA37A'][this.attractCars.length % 3]);
+      const r = buildAvatar(look); r.position.set(-0.2, 0.55, 0); r.rotation.y = Math.PI / 2; r.scale.setScalar(0.85); car.add(r);
+      this.scene.add(car); this.attractCars.push(car);
+    }
+  }
+  // On the title screen the rides stand where the picture wants them: given as points on the screen, found on the ground.
+  placeAttractRides(pos, look) {
+    const SPOTS = { ferris: [0.085, 0.62], carousel: [0.05, 0.85], drop: [0.215, 1.02], swing: [0.45, 0.68], teacups: [0.5, 0.87] };
+    const cam = this.camera.clone(); cam.position.copy(pos); cam.lookAt(look); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+    const ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+    this.landmarks.updateMatrixWorld(true);
+    const camL = this.landmarks.worldToLocal(pos.clone());
+    if (this.plazaGroup) this.plazaGroup.visible = false; // no fountain in the picture
+    for (const r of this.rides) {
+      const sp = SPOTS[r.id]; if (!sp) continue;
+      ray.setFromCamera(new THREE.Vector2(sp[0] * 2 - 1, 1 - sp[1] * 2), cam);
+      if (!ray.ray.intersectPlane(ground, hit)) continue;
+      const l = this.landmarks.worldToLocal(hit.clone()); r.obj.position.set(l.x, 0, l.z); r.obj.scale.setScalar(0.55);
+      if (r.id === 'ferris') r.obj.rotation.y = Math.atan2(camL.x - l.x, camL.z - l.z);
+    }
+  }
   setLook(look) {
     if (this.rider) this.car.remove(this.rider);
     if (this.walker) this.scene.remove(this.walker);
@@ -486,9 +515,9 @@ export class World {
   // another plot (or the ring grows), everything is placed again around the new one; you and the camera move with
   // the plot you stand in, so nothing seems to move.
   setPark(zones, activePlot) {
-    const key = activePlot + '#' + zones.map(x => x.plot + ':' + x.key).join('|') + '#' + (this.song ? totalBeats(this.song) : 0) + this.env + (this.song?.title || '');
+    const key = (this.minRides || 0) + '@' + activePlot + '#' + zones.map(x => x.plot + ':' + x.key).join('|') + '#' + (this.song ? totalBeats(this.song) : 0) + this.env + (this.song?.title || '');
     if (key === this.parkKey) return; this.parkKey = key;
-    const nRides = Math.min(RIDES.length, zones.length + 2);
+    const nRides = Math.min(RIDES.length, Math.max(this.minRides || 0, zones.length + 2));
     const L = parkLayout([{ plot: activePlot, song: this.song || { bars: 8 } }, ...zones], RIDES.slice(0, nRides).map(r => r.id));
     const A = L.poses.get(activePlot);
     const rel = q => { const [ox, oz] = rot2(-A.a, q.x - A.x, q.z - A.z); return { off: new THREE.Vector3(ox, 0, oz), rot: q.a - A.a }; };
@@ -846,6 +875,12 @@ export class World {
       const u = EXIT.stop * e, a = this.exitPath(u), c = this.exitPath(u + 0.05);
       this.car.position.copy(a).add(new THREE.Vector3(0, 0.15, 0));
       this.car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), c.sub(a).normalize());
+    } else if (this.attract) {
+      // Title screen: a train of riders loops the demo coaster (it holds still with Reduce motion on).
+      const at = this.reducedMotion ? len * 0.42 : (performance.now() / 1000 * song.bpm / 60) % len;
+      const place = (car, bb) => { const q = pointAt(song, bb); car.position.copy(q).add(new THREE.Vector3(0, 0.15, 0)); car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tangentAt(song, bb)); };
+      place(this.car, at);
+      this.attractCars.forEach((c, i) => { const bb = at - (i + 1) * 2.2 / BEAT_LEN; c.visible = bb > 0; if (bb > 0) place(c, bb); });
     } else if (this.carAt !== null && this.carAt !== undefined && this.liftPath) {
       // Before a ride the car waits on the lift (carAt 0 = platform, 1 = top of the lift).
       const a = this.liftPath(this.carAt), c = this.liftPath(Math.min(1, this.carAt + 0.02));
@@ -975,7 +1010,7 @@ export class World {
     if (this.guideDock) this.guide.visible = true;
     stepGuide(this.guide, dt, this.reducedMotion);
     this.park.visible = park; if (this.walker) this.walker.visible = (park && !this.seated) || !!this.offCar;
-    if (this.rider) this.rider.visible = (!park || !!this.seated) && !this.offCar;
+    if (this.rider) this.rider.visible = ((!park || !!this.seated) && !this.offCar) || !!this.attract;
     if (this.mode === 'portrait' && this.walker && !this.reducedMotion) this.walker.rotation.y = Math.sin(performance.now() / 1400) * 0.5;
 
     this.updateCamera(dt, b, len, opts);
@@ -1037,6 +1072,14 @@ export class World {
     if (this.mode !== 'hub') { this.scene.fog.near = 160; this.scene.fog.far = 820; }
     if (this.mode === 'portrait' && this.walker) {
       const w = this.walker.position; pos.set(w.x + 0.6, 2.2, w.z + 5.5); look.set(w.x + 0.6, 1.1, w.z);
+    } else if (this.attract && this.plaza) {
+      // Title screen: the plaza and its rides on the left, your coaster's land on the right, drifting very slowly.
+      const v = this.attractView, span = len * BEAT_LEN, c = new THREE.Vector3(span * 0.5, 0, 14);
+      const yaw = v.yaw + (this.reducedMotion ? 0 : Math.sin(performance.now() / 9000) * 0.05);
+      look.copy(this.plaza).lerp(c, v.mix).setY(v.lookY).add(new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).multiplyScalar(v.side || 0));
+      pos.set(look.x + Math.sin(yaw) * v.dist, v.h, look.z + Math.cos(yaw) * v.dist);
+      this.scene.fog.near = 260; this.scene.fog.far = 1100;
+      if (!this.attractPlaced && this.rides?.length) { this.attractPlaced = true; this.placeAttractRides(pos, look); }
     } else if (this.mode === 'hub' && this.overview) {
       // Pull back to show the whole coaster behind the park.
       // Framed so the whole coaster fits and you and the guide stay in view at the bottom right.

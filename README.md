@@ -47,6 +47,7 @@ Environments: meadow, water and starry night. The music rules are the same every
 
 ## Also in the park
 
+- **Title screen**: the Tuneland logo over the live 3D park. All five rides turn, and a train of four riders loops a demo coaster (it holds still with Reduce motion on). Press Play, or Enter muted. Once you are in, the logo sits in the top left corner in white with a dark shadow.
 - **Wardrobe**: change your rider's clothes any time and dress up the guide (colour, eyes, something on top, a name).
 - **Explore**: drag to look around the park, scroll or pinch to zoom, Shift-drag to slide; the view buttons do the same.
 - **A park of coasters**: every saved coaster is its own land, built in the environment it was made for, with its own stations, path and track. The lands stand roughly in a ring around a central plaza with a fountain, each turned so its entrance faces the middle, with a little randomness so the park is not a perfect circle. The ground and sky blend naturally between lands.

@@ -63,7 +63,7 @@ body.mode-station #world { height: var(--preview-h); }
 #hud { position: fixed; top: 12px; left: 12px; right: 12px; z-index: 20; display: flex; gap: 10px; align-items: center; pointer-events: none; }
 #hud > * { pointer-events: auto; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--cream); font-weight: 800; font-size: 1.35rem; letter-spacing: -.05em; min-height: 44px; padding: 0 4px; text-shadow: 2px 2px 0 var(--ink); }
-.brand svg { width: 44px; height: 28px; color: var(--cream); filter: drop-shadow(2px 2px 0 var(--ink)); }
+.brand img { display: block; width: auto; height: 40px; filter: brightness(0) invert(1) drop-shadow(2px 2px 0 var(--ink)); }
 /* Route map: one circle per station joined by a line, centered at the top */
 .route { position: absolute; left: 50%; top: 0; transform: translateX(-50%); }
 .route ol { list-style: none; margin: 0; padding: 6px 14px 4px; display: flex; align-items: flex-start; background: rgba(255, 253, 246, .92); border: 1.5px solid var(--ink); border-radius: 999px; box-shadow: var(--print); }
@@ -86,7 +86,7 @@ body.mode-ride #hud, body.mode-start #hud, body.mode-share #hud { display: none;
   .station-panel .dock-bubble { position: static; transform: none; width: auto; margin: 12px 14px 0; box-shadow: 3px 3px 0 var(--cyan); }
   .station-panel .dock-bubble::before { display: none; }
   .toast { top: 118px; }
-  .brand span { display: none; }
+  .brand img { height: 30px; }
   .route { top: 56px; }
   .route-item { width: 68px; }
   .route-item:not(.here) .route-name { visibility: hidden; }
@@ -104,17 +104,21 @@ body.mode-ride #hud, body.mode-start #hud, body.mode-share #hud { display: none;
 .screen > * { pointer-events: auto; }
 
 /* start: the gradient sky field with a halftone wash */
-.card-screen { display: grid; place-items: center; background: var(--sky); padding: 24px; overflow: auto; color: var(--cream); }
-.card-screen::before { content: ""; position: absolute; inset: 0; background: var(--dots); mask-image: linear-gradient(transparent 30%, #000 100%); pointer-events: none; }
-.start-card { position: relative; max-width: 560px; }
-.start-card h1 { font-size: clamp(3.2rem, 9vw, 6rem); font-weight: 800; color: var(--cream); letter-spacing: -.06em; margin: .4rem 0 .8rem; line-height: .95; text-shadow: 4px 4px 0 var(--ink); }
-.lede { font-size: 1.15rem; line-height: 1.5; max-width: 30em; font-weight: 600; }
-.card-screen .small { color: var(--cream); font-size: .9rem; }
-.card-screen .btn.primary { background: var(--cream); color: var(--ink); box-shadow: 4px 4px 0 var(--ink); }
-.card-screen .btn.ghost { background: transparent; color: var(--cream); border-color: var(--cream); box-shadow: none; }
-.start-cube { width: 56px; height: 56px; background: var(--star); border: 2px solid var(--ink); border-radius: 10px; position: relative; box-shadow: 4px 4px 0 var(--pink); }
-.start-cube::before { content: ""; position: absolute; left: 14px; top: 18px; width: 6px; height: 10px; background: var(--ink); box-shadow: 20px 0 0 var(--ink); }
-.start-cube::after { content: ""; position: absolute; left: 20px; top: 36px; width: 14px; height: 3px; background: var(--ink); }
+/* Title screen: the moving park shows through; the logo and words sit straight on the meadow. */
+.card-screen { display: flex; align-items: center; padding: 24px clamp(20px, 16vw, 230px); overflow: auto; color: var(--ink); background: linear-gradient(90deg, rgba(255, 253, 246, .28), transparent 55%); }
+.start-card { position: relative; max-width: 640px; }
+.start-logo { margin: 0 0 28px; line-height: 0; }
+.start-logo img { width: min(615px, 82vw); height: auto; }
+.lede { font-size: 1.05rem; line-height: 1.5; max-width: 21em; font-weight: 600; margin: 0 0 26px; }
+.card-screen .row { gap: 22px; }
+.card-screen .small { color: var(--ink); font-size: .9rem; font-weight: 600; margin-top: 30px; }
+.start-play, .start-muted { font-family: var(--mono); text-transform: uppercase; letter-spacing: .02em; }
+.start-play { display: inline-flex; align-items: center; gap: 12px; font-size: 1.7rem; padding: 12px 36px 12px 28px; min-height: 64px; background: var(--cream); color: var(--ink); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--ink); }
+.start-play svg { width: 22px; height: 22px; }
+.start-play:hover { box-shadow: 6px 6px 0 var(--ink); }
+.start-muted { font-size: 1.1rem; padding: 12px 24px; min-height: 58px; background: transparent; color: #fff; border: 1.5px solid #fff; box-shadow: none; text-shadow: 2px 2px 0 var(--ink); }
+.start-muted:hover { background: rgba(27, 21, 64, .25); box-shadow: none; }
+.start-muted:focus-visible, .start-play:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 
 /* setup */
 .side-screen .panel { position: absolute; left: 0; top: 0; bottom: 0; width: 50vw; background: var(--paper); border-right: 1.5px solid var(--ink); padding: 32px 32px 22px; overflow-y: auto; }

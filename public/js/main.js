@@ -175,7 +175,7 @@ async function enter(muted) {
   try { await engine.unlock(); await engine.loadInstrument('piano'); } catch { toast('Sound could not load. You can still play muted.'); }
   await Promise.race([cloudReady, new Promise(r => setTimeout(r, 2500))]);
   engine.setMuted(P.settings.muted); syncSoundBtn();
-  route(); syncMusic();
+  stopAttract(); route(); syncMusic();
   checkCrowd();
 }
 $('btn-enter').addEventListener('click', () => enter(false));
@@ -1502,7 +1502,17 @@ function syncViewBtns() { $('view-reset').disabled = !world.viewChanged; }
 world.reducedMotion = P.settings.reducedMotion;
 engine.setMuted(P.settings.muted); syncSoundBtn();
 world.setLook(P.look); world.setGuide({ ...defaultGuide(), ...(P.guide || {}) }); refreshWorldSong();
-if (location.hash.startsWith('#/ride?c=')) $('btn-enter').textContent = 'Open the coaster';
+if (location.hash.startsWith('#/ride?c=')) $('btn-enter').lastChild.textContent = 'Open the coaster';
+// Title screen: the park runs behind the logo, with every ride turning and a train of riders on a demo coaster.
+function startAttract() {
+  const o = AVATAR_OPTIONS, look = (i) => ({ ...defaultLook(), skin: o.skin[(i * 3 + 1) % o.skin.length].id, hair: o.hair[i % 3].id, hairColor: o.hairColor[(i * 2 + 1) % o.hairColor.length].id, shirt: o.shirt[(i * 2 + 3) % o.shirt.length].id });
+  world.setLook(P.created ? P.look : look(4)); world.mode = 'hub';
+  const demo = S.demoSong(); demo.env = 'meadow'; demo.title = '';
+  world.setAttract([look(0), look(1), look(2)]);
+  world.showTunnels = false; world.setSong(demo); world.setPark([], 0); world.carAt = null;
+}
+function stopAttract() { if (!world.attract) return; world.setAttract(null); world.carAt = 0; }
+startAttract();
 let last = performance.now(), uiTick = 0;
 function placeDock() {
   const d = $('dock');
