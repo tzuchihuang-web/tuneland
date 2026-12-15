@@ -63,7 +63,8 @@ body.mode-station #world { height: var(--preview-h); }
 #hud { position: fixed; top: 12px; left: 12px; right: 12px; z-index: 20; display: flex; gap: 10px; align-items: center; pointer-events: none; }
 #hud > * { pointer-events: auto; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--cream); font-weight: 800; font-size: 1.35rem; letter-spacing: -.05em; min-height: 44px; padding: 0 4px; text-shadow: 2px 2px 0 var(--ink); }
-.brand img { display: block; width: auto; height: 40px; filter: brightness(0) invert(1) drop-shadow(2px 2px 0 var(--ink)); }
+.brand img { display: block; width: auto; height: 40px; }
+#look-random { display: inline-flex; align-items: center; gap: 8px; }
 /* Route map: one circle per station joined by a line, centered at the top */
 .route { position: absolute; left: 50%; top: 0; transform: translateX(-50%); }
 .route ol { list-style: none; margin: 0; padding: 6px 14px 4px; display: flex; align-items: flex-start; background: rgba(255, 253, 246, .92); border: 1.5px solid var(--ink); border-radius: 999px; box-shadow: var(--print); }
@@ -113,10 +114,10 @@ body.mode-ride #hud, body.mode-start #hud, body.mode-share #hud { display: none;
 .card-screen .row { gap: 22px; }
 .card-screen .small { color: var(--ink); font-size: .9rem; font-weight: 600; margin-top: 30px; }
 .start-play, .start-muted { font-family: var(--mono); text-transform: uppercase; letter-spacing: .02em; }
-.start-play { display: inline-flex; align-items: center; gap: 12px; font-size: 1.7rem; padding: 12px 36px 12px 28px; min-height: 64px; background: var(--cream); color: var(--ink); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--ink); }
+.start-play { display: inline-flex; align-items: center; gap: 12px; font-size: 1.7rem; padding: 12px 36px 12px 28px; min-height: 64px; background: #E5F3FF; color: var(--ink); border: 2px solid var(--ink); box-shadow: 5px 5px 0 var(--ink); }
 .start-play svg { width: 22px; height: 22px; }
 .start-play:hover { box-shadow: 6px 6px 0 var(--ink); }
-.start-muted { font-size: 1.1rem; padding: 12px 24px; min-height: 58px; background: transparent; color: #fff; border: 1.5px solid #fff; box-shadow: none; text-shadow: 2px 2px 0 var(--ink); }
+.start-muted { font-size: 1.1rem; padding: 12px 24px; min-height: 58px; background: transparent; color: #E5F3FF; border: 1.5px solid #E5F3FF; box-shadow: none; text-shadow: 2px 2px 0 var(--ink); }
 .start-muted:hover { background: rgba(27, 21, 64, .25); box-shadow: none; }
 .start-muted:focus-visible, .start-play:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 

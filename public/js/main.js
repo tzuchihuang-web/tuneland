@@ -226,6 +226,7 @@ function renderSetup() {
     body.innerHTML = `<label class="field" for="nm">Your name (optional)</label>
       <input id="nm" class="text-input" maxlength="24" autocomplete="nickname" value="${esc(P.name)}" aria-describedby="nm-hint">
       <p id="nm-hint" class="small">Shown on coasters you share. Leave it empty to use your rider code, ${esc(P.code)}.</p>
+      <div class="row"><button type="button" id="look-random" class="btn ghost small-btn"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/><circle cx="16" cy="16" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg> Random look</button></div>
       ${radios('skin', 'Skin', AVATAR_OPTIONS.skin, P.look.skin, sw)}
       ${radios('hair', 'Hair', AVATAR_OPTIONS.hair, P.look.hair)}
       ${radios('hairColor', 'Hair colour', AVATAR_OPTIONS.hairColor, P.look.hairColor, sw)}
@@ -237,6 +238,16 @@ function renderSetup() {
       <p class="small">You can change clothes, and dress up your guide, any time from the Wardrobe button at the top.</p>`;
     body.querySelectorAll('input[type=radio]').forEach(r => r.addEventListener('change', () => { P.look[r.name] = r.value; world.setLook(P.look); save(); }));
     $('nm').addEventListener('input', e => { P.name = store.cleanText(e.target.value, 24); save(); });
+    // Random look: one open choice from every group (never the plain starting colours).
+    $('look-random').addEventListener('click', () => {
+      for (const [k, list] of Object.entries(AVATAR_OPTIONS)) {
+        const open = list.filter(o => !(o.unlock && !P.achievements.includes(o.unlock)) && !/^(skin|s|p)0$/.test(o.id));
+        if (!open.length || !body.querySelector(`input[name="${k}"]`)) continue;
+        P.look[k] = open[Math.floor(Math.random() * open.length)].id;
+        const r = body.querySelector(`input[name="${k}"][value="${P.look[k]}"]`); if (r) r.checked = true;
+      }
+      world.setLook(P.look); save(); announce('Your rider has a new random look.');
+    });
   } else if (setupStep === 2) {
     $('setup-title').textContent = 'Choose where your coaster runs';
     body.innerHTML = `<div class="big-choice" role="radiogroup" aria-label="Environment">${Object.entries(ENVIRONMENTS).map(([id, e]) => `
@@ -1505,7 +1516,7 @@ world.setLook(P.look); world.setGuide({ ...defaultGuide(), ...(P.guide || {}) })
 if (location.hash.startsWith('#/ride?c=')) $('btn-enter').lastChild.textContent = 'Open the coaster';
 // Title screen: the park runs behind the logo, with every ride turning and a train of riders on a demo coaster.
 function startAttract() {
-  const o = AVATAR_OPTIONS, look = (i) => ({ ...defaultLook(), skin: o.skin[(i * 3 + 1) % o.skin.length].id, hair: o.hair[i % 3].id, hairColor: o.hairColor[(i * 2 + 1) % o.hairColor.length].id, shirt: o.shirt[(i * 2 + 3) % o.shirt.length].id });
+  const o = AVATAR_OPTIONS, look = (i) => ({ ...defaultLook(), skin: o.skin[(i * 3 + 1) % o.skin.length].id, hair: o.hair[i % 3].id, hairColor: o.hairColor[(i * 2 + 1) % o.hairColor.length].id, shirt: o.shirt[(i * 2 + 3) % o.shirt.length].id, pants: o.pants[(i % 4) + 1].id });
   world.setLook(P.created ? P.look : look(4)); world.mode = 'hub';
   const demo = S.demoSong(); demo.env = 'meadow'; demo.title = '';
   world.setAttract([look(0), look(1), look(2)]);

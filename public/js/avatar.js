@@ -10,7 +10,7 @@ function cube(color, sx, sy, sz, x, y, z) {
 
 export const AVATAR_OPTIONS = {
   skin: [
-    { id: 'skin1', label: 'Light', color: '#F3D2B3' }, { id: 'skin2', label: 'Warm', color: '#DDA77C' },
+    { id: 'skin0', label: 'Plain', color: '#E5F3FF' }, { id: 'skin1', label: 'Light', color: '#F3D2B3' }, { id: 'skin2', label: 'Warm', color: '#DDA77C' },
     { id: 'skin3', label: 'Tan', color: '#B07A4F' }, { id: 'skin4', label: 'Deep', color: '#6E4A33' },
   ],
   hair: [
@@ -21,7 +21,7 @@ export const AVATAR_OPTIONS = {
     { id: 'h3', label: 'Blond', color: '#E1B85C' }, { id: 'h4', label: 'Pink', color: '#E98AB1' }, { id: 'h5', label: 'Blue', color: '#5A8BE0' },
   ],
   shirt: [
-    { id: 's1', label: 'Sky', color: '#5B8DEF' }, { id: 's2', label: 'Coral', color: '#EF6F5E' }, { id: 's3', label: 'Mint', color: '#55C29A' },
+    { id: 's0', label: 'Plain', color: '#E5F3FF' }, { id: 's1', label: 'Sky', color: '#5B8DEF' }, { id: 's2', label: 'Coral', color: '#EF6F5E' }, { id: 's3', label: 'Mint', color: '#55C29A' },
     { id: 's4', label: 'Sun', color: '#F2C14E' }, { id: 's5', label: 'Lilac', color: '#A98BE0' }, { id: 's6', label: 'Ink', color: '#2E3A59' },
   ],
   top: [
@@ -29,7 +29,7 @@ export const AVATAR_OPTIONS = {
     { id: 'overalls', label: 'Overalls' }, { id: 'dress', label: 'Dress' }, { id: 'stripes', label: 'Striped tee' },
   ],
   pants: [
-    { id: 'p1', label: 'Navy', color: '#33405F' }, { id: 'p2', label: 'Denim', color: '#4A6FA5' }, { id: 'p3', label: 'Khaki', color: '#C9A66B' },
+    { id: 'p0', label: 'Plain', color: '#E5F3FF' }, { id: 'p1', label: 'Navy', color: '#33405F' }, { id: 'p2', label: 'Denim', color: '#4A6FA5' }, { id: 'p3', label: 'Khaki', color: '#C9A66B' },
     { id: 'p4', label: 'Black', color: '#24242C' }, { id: 'p5', label: 'Plum', color: '#7A4A86' },
   ],
   hat: [
@@ -56,7 +56,7 @@ export const GUIDE_OPTIONS = {
 };
 export function defaultGuide() { return { name: '', color: 'sun', eyes: 'dots', topper: 'none' }; }
 
-export function defaultLook() { return { skin: 'skin2', hair: 'short', hairColor: 'h1', shirt: 's1', top: 'tee', pants: 'p1', hat: 'none', extra: 'none' }; }
+export function defaultLook() { return { skin: 'skin0', hair: 'short', hairColor: 'h1', shirt: 's0', top: 'tee', pants: 'p0', hat: 'none', extra: 'none' }; }
 const pick = (list, id) => (list.find(o => o.id === id) || list[0]);
 const shade = hex => '#' + new THREE.Color(hex).multiplyScalar(0.78).getHexString();
 

@@ -427,6 +427,7 @@ export class World {
     this.attractCars = [];
     this.attract = !!looks; this.minRides = looks ? RIDES.length : 0; this.attractPlaced = false; this.ridesKey = null;
     if (!looks) return;
+    if (this.activeSign) { this.activeSign.parent?.remove(this.activeSign); this.activeSign = null; } // no coaster name on the title screen
     this.attractView = { yaw: 0.6, dist: 120, h: 42, mix: 0.62, lookY: 16, side: -14 };
     for (const look of looks) {
       const car = buildCar(['#FF6B8B', '#4B78DB', '#2FA37A'][this.attractCars.length % 3]);
@@ -543,7 +544,7 @@ export class World {
     this.shapeTerrain(); this.paintGround(); this.buildZones(); this.buildFences();
     // Your own plot's name at its entrance.
     if (this.activeSign) { this.scene.remove(this.activeSign); this.activeSign = null; }
-    if (this.song?.title) { const sg = this.textSprite(this.song.title, '#7A5CC8', 1.6); sg.position.set(PARK.path[0][0] + 2, 6.5, PARK.path[0][1] + 3); this.activeSign = sg; this.park.add(sg); }
+    if (this.song?.title && !this.attract) { const sg = this.textSprite(this.song.title, '#7A5CC8', 1.6); sg.position.set(PARK.path[0][0] + 2, 6.5, PARK.path[0][1] + 3); this.activeSign = sg; this.park.add(sg); }
   }
   // Move everything you carry from one placement of a plot (was) to its new one (now).
   reframe(was, now) {
