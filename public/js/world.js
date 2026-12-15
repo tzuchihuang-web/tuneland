@@ -190,9 +190,14 @@ export class World {
     const cx = 35, cz = 15;
     const stack = (x, z, w, h, tiers, cols, snow) => {
       const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rnd() * Math.PI;
-      const m = new THREE.Mesh(new THREE.ConeGeometry(w / 2, h, 6 + Math.floor(rnd() * 3), 2), smat(cols[Math.floor(cols.length / 2)])); m.position.y = h / 2; g.add(m);
+      const segs = 6 + Math.floor(rnd() * 3);
+      const m = new THREE.Mesh(new THREE.ConeGeometry(w / 2, h, segs, 2), smat(cols[Math.floor(cols.length / 2)])); m.position.y = h / 2; g.add(m);
       const side = new THREE.Mesh(new THREE.ConeGeometry(w * 0.32, h * 0.6, 6), smat(cols[cols.length - 1])); side.position.set(w * 0.3, h * 0.3, w * 0.1); g.add(side);
-      if (snow) { const cap = new THREE.Mesh(new THREE.ConeGeometry(w * 0.13, h * 0.26, 6 + Math.floor(rnd() * 3)), smat(0xf6f6f4)); cap.position.y = h * 0.87; g.add(cap); }
+      // Snow cap: the same faces as the peak, set a little outside it, so the two never fight for the same pixels (no flicker).
+      if (snow) {
+        rnd(); const capMat = smat(0xf6f6f4); capMat.polygonOffset = true; capMat.polygonOffsetFactor = -4; capMat.polygonOffsetUnits = -4;
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(w * 0.13 * 1.08, h * 0.26 * 1.08, segs, 1, true), capMat); cap.position.y = h - h * 0.26 * 1.08 / 2 + h * 0.012; g.add(cap);
+      }
       return g;
     };
     // Land: low rolling hills, then tall mountains, all the way around.
