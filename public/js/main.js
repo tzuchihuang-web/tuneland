@@ -1527,7 +1527,8 @@ startAttract();
 // The park is drawn: fade the loading screen out.
 requestAnimationFrame(() => requestAnimationFrame(() => {
   const l = $('loader'); if (!l) return;
-  l.classList.add('done'); l.setAttribute('aria-hidden', 'true'); setTimeout(() => l.remove(), 600);
+  const hide = () => { l.classList.add('done'); l.setAttribute('aria-hidden', 'true'); setTimeout(() => l.remove(), 600); };
+  if (window.__loader) window.__loader.finish(hide); else hide();
 }));
 let last = performance.now(), uiTick = 0;
 function placeDock() {

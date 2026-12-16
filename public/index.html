@@ -14,39 +14,71 @@
 /* Loading screen: shown from the first paint until the park is drawn. */
 #loader { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; align-content: center; gap: 18px; background: #E5F3FF; transition: opacity .45s ease; }
 #loader.done { opacity: 0; pointer-events: none; }
-#loader svg { width: min(460px, 80vw); height: auto; overflow: visible; }
-#loader p { margin: 0; font: 600 .95rem/1.2 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .04em; color: #1B1540; }
+#loader svg { width: min(420px, 80vw); height: auto; overflow: visible; }
+.loader-pct { display: grid; justify-items: center; gap: 4px; font-family: "IBM Plex Mono", ui-monospace, monospace; color: #1B1540; }
+.loader-pct b { font-size: 1.8rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.loader-pct span { font-size: .9rem; font-weight: 600; letter-spacing: .04em; }
 @media (prefers-reduced-motion: reduce) { #loader { transition: none; } }
 </style>
 </head>
 <body class="mode-start">
-<div id="loader" role="status" aria-live="polite">
-  <svg viewBox="0 0 400 160" aria-hidden="true">
-    <g stroke="#C9D6E6" stroke-width="5" stroke-linecap="round"><path d="M72 106V160M146 77V160M231 79V160M318 105V160"/></g>
-    <path id="loader-track" d="M0 120 H24 C56 120 56 92 88 92 H112 C146 92 146 62 180 62 H214 C248 62 248 96 282 96 H300 C330 96 330 114 360 114 H400" fill="none" stroke="#B4532A" stroke-width="13" stroke-dasharray="3 6"/>
-    <path d="M0 120 H24 C56 120 56 92 88 92 H112 C146 92 146 62 180 62 H214 C248 62 248 96 282 96 H300 C330 96 330 114 360 114 H400" fill="none" stroke="#1B1540" stroke-width="5" stroke-linejoin="round"/>
-    <g id="loader-car">
-      <g transform="translate(0 -5)">
-        <rect x="-9" y="-42" width="13" height="7" fill="#1B1540"/>
-        <rect x="-8" y="-37" width="12" height="12" fill="#DDA77C"/>
-        <rect x="-1" y="-33" width="2.4" height="3" fill="#1B1540"/><rect x="2.5" y="-33" width="2.4" height="3" fill="#1B1540"/>
-        <rect x="-7" y="-25" width="10" height="9" fill="#5B8DEF"/>
-        <rect x="-19" y="-19" width="34" height="15" rx="3" fill="#FFD23A" stroke="#1B1540" stroke-width="2"/>
-        <rect x="10" y="-21" width="9" height="17" rx="3" fill="#E0A91F" stroke="#1B1540" stroke-width="2"/>
-        <circle cx="-11" cy="-2" r="3" fill="#2E3A59"/><circle cx="9" cy="-2" r="3" fill="#2E3A59"/>
-      </g>
-    </g>
-  </svg>
-  <p>Loading the park…</p>
+<div id="loader">
+  <svg id="loader-svg" viewBox="0 0 300 170" aria-hidden="true"></svg>
+  <div class="loader-pct" role="progressbar" aria-label="Loading the park" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><b id="loader-num">0%</b><span>Loading the park</span></div>
 </div>
 <script>
-// The car rolls along the track, eased in and out each lap. With Reduce motion it waits at the top of the hill.
+// Loading screen: a short coaster in 3D-looking blocks. The car sits as far along the track as the park has loaded.
 (() => {
-  const track = document.getElementById('loader-track'), car = document.getElementById('loader-car'), L = track.getTotalLength();
-  const place = k => { const a = track.getPointAtLength(k * L), b = track.getPointAtLength(Math.min(L, k * L + 1)); car.setAttribute('transform', `translate(${a.x} ${a.y}) rotate(${Math.max(-32, Math.min(32, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI))})`); };
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return place(0.47);
-  const t0 = performance.now(), step = now => { if (!car.isConnected) return; const u = ((now - t0) / 3200) % 1; place(u < .5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u)); requestAnimationFrame(step); };
+  const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('loader-svg');
+  const el = (tag, at, parent = svg) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
+  const T = 'M18 128 H46 C76 128 78 78 110 78 H140 C170 78 172 112 202 112 H222 C246 112 248 92 272 92 H290';
+  const D = [10, -8]; // depth: the far rail sits up and to the right
+  const guide = el('path', { d: T, fill: 'none' }), L = guide.getTotalLength(), at = k => guide.getPointAtLength(Math.max(0, Math.min(L, k)));
+  // Pillars: a light face and a shaded side.
+  for (const x of [80, 156, 250]) { let y = 0; for (let k = 0; k < L; k++) { const q = at(k); if (q.x >= x) { y = q.y; break; } }
+    el('rect', { x: x - 3, y: y + 8, width: 6, height: 158 - y, fill: '#F4F7FB' }); el('rect', { x: x + 3, y: y + 6, width: 3, height: 160 - y, fill: '#C9D3E0' }); el('ellipse', { cx: x + 1.5, cy: 166, rx: 7, ry: 2.5, fill: '#C9D3E0' }); }
+  // Box girder under the track: orange with a dark lower edge.
+  el('path', { d: T, transform: 'translate(2 7)', fill: 'none', stroke: '#8E3A1E', 'stroke-width': 6, 'stroke-linejoin': 'round' });
+  el('path', { d: T, transform: 'translate(2 4)', fill: 'none', stroke: '#D2602E', 'stroke-width': 6, 'stroke-linejoin': 'round' });
+  // Far rail, sleepers, near rail.
+  el('path', { d: T, transform: `translate(${D[0]} ${D[1]})`, fill: 'none', stroke: '#3C3578', 'stroke-width': 3.2, 'stroke-linejoin': 'round' });
+  for (let k = 2; k < L; k += 6.5) { const a = at(k), b = at(k + 1), ang = Math.atan2(b.y - a.y, b.x - a.x), tx = Math.cos(ang) * 1.6, ty = Math.sin(ang) * 1.6;
+    el('polygon', { points: `${a.x - tx},${a.y - ty} ${a.x + tx},${a.y + ty} ${a.x + D[0] + tx},${a.y + D[1] + ty} ${a.x + D[0] - tx},${a.y + D[1] - ty}`, fill: '#C08A4A', stroke: '#8A5A2B', 'stroke-width': .5 }); }
+  el('path', { d: T, fill: 'none', stroke: '#1F1A4A', 'stroke-width': 3.6, 'stroke-linejoin': 'round' });
+  // Note pins along the track, like the stations' markers.
+  [[0.2, '#E4505D'], [0.43, '#4B78DB'], [0.62, '#2FA37A'], [0.83, '#E8B923']].forEach(([f, c]) => { const q = at(f * L); el('line', { x1: q.x + D[0] / 2, y1: q.y + D[1] / 2, x2: q.x + D[0] / 2, y2: q.y + D[1] / 2 - 14, stroke: '#3C3578', 'stroke-width': 1.5 }); el('circle', { cx: q.x + D[0] / 2, cy: q.y + D[1] / 2 - 18, r: 5.5, fill: c }); el('circle', { cx: q.x + D[0] / 2, cy: q.y + D[1] / 2 - 18, r: 2, fill: '#fff' }); });
+  // The car: a yellow block with a top and a side, and a block rider with a green cap.
+  const car = el('g', {}), box = (x, y, w, h, d, front, top, side, parent) => {
+    el('polygon', { points: `${x},${y} ${x + d[0]},${y + d[1]} ${x + w + d[0]},${y + d[1]} ${x + w},${y}`, fill: top }, parent);
+    el('polygon', { points: `${x + w},${y} ${x + w + d[0]},${y + d[1]} ${x + w + d[0]},${y + h + d[1]} ${x + w},${y + h}`, fill: side }, parent);
+    el('rect', { x, y, width: w, height: h, fill: front }, parent); };
+  const body = el('g', { transform: 'translate(-2 0)' }, car);
+  box(-6, -27, 10, 9, [5, -4], '#E5F3FF', '#F5FAFF', '#C4D6E8', body);              // shirt
+  box(-7, -38, 11, 11, [5, -4], '#DDA77C', '#E9BC95', '#B9845C', body);             // head
+  box(-8, -41, 13, 4, [5, -4], '#2FA37A', '#5CC79D', '#1F7A5A', body);              // cap
+  el('rect', { x: -1, y: -35, width: 2, height: 2.5, fill: '#1B1540' }, body); el('rect', { x: 2, y: -35, width: 2, height: 2.5, fill: '#1B1540' }, body);
+  box(-15, -18, 26, 13, D.map(v => v * .65), '#F2C230', '#FFE07A', '#C99A14', car);  // car body
+  el('rect', { x: -15, y: -18, width: 26, height: 3, fill: '#E0A91F' }, car);
+  for (const x of [-10, 6]) el('circle', { cx: x, cy: -4, r: 2.6, fill: '#2E3A59' }, car);
+  const num = document.getElementById('loader-num'), bar = num.parentNode;
+  const place = pct => { const k = pct / 100 * L, a = at(k), b = at(k + 1), deg = Math.max(-30, Math.min(30, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI));
+    car.setAttribute('transform', `translate(${a.x + D[0] * .1} ${a.y + 2}) rotate(${deg})`); num.textContent = Math.round(pct) + '%'; bar.setAttribute('aria-valuenow', Math.round(pct)); };
+  // How much has loaded: the files the park needs, the 3D library counted heavier.
+  let got = 0, target = 3, shown = 0, done = null, last = performance.now();
+  const weight = n => /three\.module/.test(n) ? 14 : /\.js$/.test(n) ? 1 : /\.(woff2|css|svg)$/.test(n) ? .5 : 0, TOTAL = 30;
+  try { new PerformanceObserver(list => { for (const e of list.getEntries()) got += weight(e.name.split('?')[0]); target = Math.max(target, Math.min(92, got / TOTAL * 92)); }).observe({ type: 'resource', buffered: true }); } catch { /* no timing: the slow creep below still moves */ }
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const step = now => {
+    if (!svg.isConnected) return;
+    const dt = Math.min(.1, (now - last) / 1000); last = now;
+    if (!done) target = Math.min(92, target + dt * 1.5); // keeps creeping, so it never looks stuck
+    shown = still ? target : shown + (target - shown) * Math.min(1, dt * (done ? 7 : 3));
+    place(shown);
+    if (done && shown > 99.5) { place(100); const d = done; done = null; return d(); }
+    requestAnimationFrame(step);
+  };
   requestAnimationFrame(step);
+  window.__loader = { finish(cb) { target = 100; done = cb; } };
 })();
 </script>
 <a class="skip-link" href="#main">Skip to controls</a>
