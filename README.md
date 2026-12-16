@@ -47,6 +47,7 @@ Environments: meadow, water and starry night. The music rules are the same every
 
 ## Also in the park
 
+- **Loading screen**: from the first paint until the park is drawn, a side view of a short coaster on plain #E5F3FF, with a rider in a car rolling along it (it waits on the hill with Reduce motion on). It fades out once the park shows.
 - **Title screen**: the Tuneland logo over the live 3D park. All five rides turn, and a train of four riders loops a demo coaster (it holds still with Reduce motion on). Press Play, or Enter muted. The line under the buttons reads "No scores and no wrong answers. Just make music and have fun." The browser tab icon is the guide's face. Once you are in, the same logo sits in the top left corner. The title screen's light parts (the Play button, the Enter muted outline) use #E5F3FF, and the demo coaster shows no name sign.
 - **Make your rider**: a new rider starts plain, with face, body and legs in #E5F3FF. Random look picks one open choice from every group (never the plain colours).
 - **Wardrobe**: change your rider's clothes any time and dress up the guide (colour, eyes, something on top, a name).

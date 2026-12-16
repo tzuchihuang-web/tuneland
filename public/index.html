@@ -10,8 +10,45 @@
 <link rel="preload" href="fonts/manrope-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/ibm-plex-mono-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/style.css">
+<style>
+/* Loading screen: shown from the first paint until the park is drawn. */
+#loader { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; align-content: center; gap: 18px; background: #E5F3FF; transition: opacity .45s ease; }
+#loader.done { opacity: 0; pointer-events: none; }
+#loader svg { width: min(460px, 80vw); height: auto; overflow: visible; }
+#loader p { margin: 0; font: 600 .95rem/1.2 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .04em; color: #1B1540; }
+@media (prefers-reduced-motion: reduce) { #loader { transition: none; } }
+</style>
 </head>
 <body class="mode-start">
+<div id="loader" role="status" aria-live="polite">
+  <svg viewBox="0 0 400 160" aria-hidden="true">
+    <g stroke="#C9D6E6" stroke-width="5" stroke-linecap="round"><path d="M72 106V160M146 77V160M231 79V160M318 105V160"/></g>
+    <path id="loader-track" d="M0 120 H24 C56 120 56 92 88 92 H112 C146 92 146 62 180 62 H214 C248 62 248 96 282 96 H300 C330 96 330 114 360 114 H400" fill="none" stroke="#B4532A" stroke-width="13" stroke-dasharray="3 6"/>
+    <path d="M0 120 H24 C56 120 56 92 88 92 H112 C146 92 146 62 180 62 H214 C248 62 248 96 282 96 H300 C330 96 330 114 360 114 H400" fill="none" stroke="#1B1540" stroke-width="5" stroke-linejoin="round"/>
+    <g id="loader-car">
+      <g transform="translate(0 -5)">
+        <rect x="-9" y="-42" width="13" height="7" fill="#1B1540"/>
+        <rect x="-8" y="-37" width="12" height="12" fill="#DDA77C"/>
+        <rect x="-1" y="-33" width="2.4" height="3" fill="#1B1540"/><rect x="2.5" y="-33" width="2.4" height="3" fill="#1B1540"/>
+        <rect x="-7" y="-25" width="10" height="9" fill="#5B8DEF"/>
+        <rect x="-19" y="-19" width="34" height="15" rx="3" fill="#FFD23A" stroke="#1B1540" stroke-width="2"/>
+        <rect x="10" y="-21" width="9" height="17" rx="3" fill="#E0A91F" stroke="#1B1540" stroke-width="2"/>
+        <circle cx="-11" cy="-2" r="3" fill="#2E3A59"/><circle cx="9" cy="-2" r="3" fill="#2E3A59"/>
+      </g>
+    </g>
+  </svg>
+  <p>Loading the park…</p>
+</div>
+<script>
+// The car rolls along the track, eased in and out each lap. With Reduce motion it waits at the top of the hill.
+(() => {
+  const track = document.getElementById('loader-track'), car = document.getElementById('loader-car'), L = track.getTotalLength();
+  const place = k => { const a = track.getPointAtLength(k * L), b = track.getPointAtLength(Math.min(L, k * L + 1)); car.setAttribute('transform', `translate(${a.x} ${a.y}) rotate(${Math.max(-32, Math.min(32, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI))})`); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return place(0.47);
+  const t0 = performance.now(), step = now => { if (!car.isConnected) return; const u = ((now - t0) / 3200) % 1; place(u < .5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u)); requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+})();
+</script>
 <a class="skip-link" href="#main">Skip to controls</a>
 <canvas id="world" role="img" aria-label="3D view of the park and your music coaster"></canvas>
 <p id="scene-desc" class="visually-hidden" aria-live="polite"></p>

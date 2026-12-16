@@ -1524,6 +1524,11 @@ function startAttract() {
 }
 function stopAttract() { if (!world.attract) return; world.setAttract(null); world.carAt = 0; }
 startAttract();
+// The park is drawn: fade the loading screen out.
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  const l = $('loader'); if (!l) return;
+  l.classList.add('done'); l.setAttribute('aria-hidden', 'true'); setTimeout(() => l.remove(), 600);
+}));
 let last = performance.now(), uiTick = 0;
 function placeDock() {
   const d = $('dock');
