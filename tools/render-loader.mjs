@@ -1,0 +1,12 @@
+import { chromium } from '/opt/node-tools/node_modules/playwright/index.mjs';
+import fs from 'fs';
+const cfg = JSON.parse(process.argv[2]);
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await b.newPage(); p.on('pageerror', e => console.log('ERR', e.message)); p.on('console', m => console.log('log', m.text()));
+await p.goto('http://localhost:4181/tools/loader-render.html'); await p.waitForFunction(() => window.ready);
+const res = await p.evaluate(c => window.render(c), cfg);
+const dir = '/tmp/loader-out'; fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(dir + '/base.png', Buffer.from(res.base.split(',')[1], 'base64'));
+res.frames.forEach((f, i) => fs.writeFileSync(`${dir}/f${String(i).padStart(3, '0')}.png`, Buffer.from(f.url.split(',')[1], 'base64')));
+fs.writeFileSync(dir + '/frames.json', JSON.stringify(res.frames.map(({ x, y, w, h }) => ({ x, y, w, h }))));
+console.log('done', res.frames.length); await b.close();

@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0">
+<canvas id="c"></canvas>
+<script type="module">
+// Renders the loading screen's pictures with the game's own models: the start of the demo song's track,
+// and the car with its rider at many points along it. Run by tools/render-loader.mjs.
+import * as THREE from '../public/vendor/three.module.js';
+import { buildTrack, pointAt, tangentAt } from '../public/js/track.js';
+import { buildCar, buildAvatar, defaultLook } from '../public/js/avatar.js';
+import { demoSong } from '../public/js/song.js';
+import { BEAT_LEN } from '../public/js/config.js';
+window.render = async (cfg) => {
+  const { W, H, scale, b0, b1, frames, cam, look, env } = cfg;
+  const canvas = document.getElementById('c');
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(1); r.setSize(W * scale, H * scale, false); r.setClearColor(0x000000, 0);
+  r.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xe9f4ff, 0x7aa86a, 1.3));
+  const sun = new THREE.DirectionalLight(0xfff0d6, 2.4); sun.position.set(30, 50, 35); sun.target.position.set(40, 0, 0); scene.add(sun, sun.target);
+  const song = demoSong(); song.env = env || 'meadow';
+  const track = buildTrack(song, { tunnels: false, env: song.env }); scene.add(track);
+  for (const k of cfg.hide || []) track.traverse(o => { if (o.name === k) o.visible = false; });
+  const camera = new THREE.PerspectiveCamera(cfg.fov || 30, W / H, 0.5, 500);
+  camera.position.set(...cam); camera.lookAt(new THREE.Vector3(...look)); camera.updateMatrixWorld();
+  const shot = () => { r.render(scene, camera); return canvas; };
+  // 1. the track alone
+  const base = shot().toDataURL('image/png');
+  // 2. the car with its rider, at each point; crop round the car from a full render (track included, so it overlaps exactly)
+  const car = buildCar(); const rider = buildAvatar({ ...defaultLook(), ...cfg.rider }); rider.position.set(-0.2, 0.55, 0); rider.rotation.y = Math.PI / 2; rider.scale.setScalar(0.85); car.add(rider); scene.add(car);
+  const out = [], tmp = document.createElement('canvas'), g = tmp.getContext('2d');
+  for (let i = 0; i < frames; i++) {
+    const b = b0 + (b1 - b0) * i / (frames - 1);
+    car.position.copy(pointAt(song, b)).add(new THREE.Vector3(0, 0.15, 0));
+    car.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), tangentAt(song, b)); car.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(car); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const p = new THREE.Vector3(x, y, z).project(camera); const px = (p.x + 1) / 2 * W * scale, py = (1 - p.y) / 2 * H * scale;
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
+    const pad = 4 * scale; x0 = Math.floor(x0 - pad); y0 = Math.floor(y0 - pad); x1 = Math.ceil(x1 + pad); y1 = Math.ceil(y1 + pad);
+    shot(); tmp.width = x1 - x0; tmp.height = y1 - y0; g.clearRect(0, 0, tmp.width, tmp.height); g.drawImage(canvas, x0, y0, tmp.width, tmp.height, 0, 0, tmp.width, tmp.height);
+    out.push({ x: x0, y: y0, w: tmp.width, h: tmp.height, url: tmp.toDataURL('image/png') });
+  }
+  return { base, frames: out };
+};
+window.ready = true;
+</script>

@@ -14,7 +14,7 @@
 /* Loading screen: shown from the first paint until the park is drawn. */
 #loader { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; align-content: center; gap: 18px; background: #E5F3FF; transition: opacity .45s ease; }
 #loader.done { opacity: 0; pointer-events: none; }
-#loader svg { width: min(420px, 80vw); height: auto; overflow: visible; }
+#loader canvas { width: min(560px, 90vw); height: auto; aspect-ratio: 2 / 1; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent); }
 .loader-pct { display: grid; justify-items: center; gap: 4px; font-family: "IBM Plex Mono", ui-monospace, monospace; color: #1B1540; }
 .loader-pct b { font-size: 1.8rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .loader-pct span { font-size: .9rem; font-weight: 600; letter-spacing: .04em; }
@@ -23,58 +23,37 @@
 </head>
 <body class="mode-start">
 <div id="loader">
-  <svg id="loader-svg" viewBox="0 0 300 170" aria-hidden="true"></svg>
+  <canvas id="loader-canvas" width="1040" height="520" aria-hidden="true"></canvas>
   <div class="loader-pct" role="progressbar" aria-label="Loading the park" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><b id="loader-num">0%</b><span>Loading the park</span></div>
 </div>
 <script>
-// Loading screen: a short coaster in 3D-looking blocks. The car sits as far along the track as the park has loaded.
+// Loading screen: the start of the demo song's track and the car with its rider, drawn beforehand with the game's own
+// models (tools/loader-render.html). The car sits as far along the track as the park has loaded.
 (() => {
-  const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('loader-svg');
-  const el = (tag, at, parent = svg) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); parent.appendChild(e); return e; };
-  const T = 'M18 128 H46 C76 128 78 78 110 78 H140 C170 78 172 112 202 112 H222 C246 112 248 92 272 92 H290';
-  const D = [10, -8]; // depth: the far rail sits up and to the right
-  const guide = el('path', { d: T, fill: 'none' }), L = guide.getTotalLength(), at = k => guide.getPointAtLength(Math.max(0, Math.min(L, k)));
-  // Pillars: a light face and a shaded side.
-  for (const x of [80, 156, 250]) { let y = 0; for (let k = 0; k < L; k++) { const q = at(k); if (q.x >= x) { y = q.y; break; } }
-    el('rect', { x: x - 3, y: y + 8, width: 6, height: 158 - y, fill: '#F4F7FB' }); el('rect', { x: x + 3, y: y + 6, width: 3, height: 160 - y, fill: '#C9D3E0' }); el('ellipse', { cx: x + 1.5, cy: 166, rx: 7, ry: 2.5, fill: '#C9D3E0' }); }
-  // Box girder under the track: orange with a dark lower edge.
-  el('path', { d: T, transform: 'translate(2 7)', fill: 'none', stroke: '#8E3A1E', 'stroke-width': 6, 'stroke-linejoin': 'round' });
-  el('path', { d: T, transform: 'translate(2 4)', fill: 'none', stroke: '#D2602E', 'stroke-width': 6, 'stroke-linejoin': 'round' });
-  // Far rail, sleepers, near rail.
-  el('path', { d: T, transform: `translate(${D[0]} ${D[1]})`, fill: 'none', stroke: '#3C3578', 'stroke-width': 3.2, 'stroke-linejoin': 'round' });
-  for (let k = 2; k < L; k += 6.5) { const a = at(k), b = at(k + 1), ang = Math.atan2(b.y - a.y, b.x - a.x), tx = Math.cos(ang) * 1.6, ty = Math.sin(ang) * 1.6;
-    el('polygon', { points: `${a.x - tx},${a.y - ty} ${a.x + tx},${a.y + ty} ${a.x + D[0] + tx},${a.y + D[1] + ty} ${a.x + D[0] - tx},${a.y + D[1] - ty}`, fill: '#C08A4A', stroke: '#8A5A2B', 'stroke-width': .5 }); }
-  el('path', { d: T, fill: 'none', stroke: '#1F1A4A', 'stroke-width': 3.6, 'stroke-linejoin': 'round' });
-  // Note pins along the track, like the stations' markers.
-  [[0.2, '#E4505D'], [0.43, '#4B78DB'], [0.62, '#2FA37A'], [0.83, '#E8B923']].forEach(([f, c]) => { const q = at(f * L); el('line', { x1: q.x + D[0] / 2, y1: q.y + D[1] / 2, x2: q.x + D[0] / 2, y2: q.y + D[1] / 2 - 14, stroke: '#3C3578', 'stroke-width': 1.5 }); el('circle', { cx: q.x + D[0] / 2, cy: q.y + D[1] / 2 - 18, r: 5.5, fill: c }); el('circle', { cx: q.x + D[0] / 2, cy: q.y + D[1] / 2 - 18, r: 2, fill: '#fff' }); });
-  // The car: a yellow block with a top and a side, and a block rider with a green cap.
-  const car = el('g', {}), box = (x, y, w, h, d, front, top, side, parent) => {
-    el('polygon', { points: `${x},${y} ${x + d[0]},${y + d[1]} ${x + w + d[0]},${y + d[1]} ${x + w},${y}`, fill: top }, parent);
-    el('polygon', { points: `${x + w},${y} ${x + w + d[0]},${y + d[1]} ${x + w + d[0]},${y + h + d[1]} ${x + w},${y + h}`, fill: side }, parent);
-    el('rect', { x, y, width: w, height: h, fill: front }, parent); };
-  const body = el('g', { transform: 'translate(-2 0)' }, car);
-  box(-6, -27, 10, 9, [5, -4], '#E5F3FF', '#F5FAFF', '#C4D6E8', body);              // shirt
-  box(-7, -38, 11, 11, [5, -4], '#DDA77C', '#E9BC95', '#B9845C', body);             // head
-  box(-8, -41, 13, 4, [5, -4], '#2FA37A', '#5CC79D', '#1F7A5A', body);              // cap
-  el('rect', { x: -1, y: -35, width: 2, height: 2.5, fill: '#1B1540' }, body); el('rect', { x: 2, y: -35, width: 2, height: 2.5, fill: '#1B1540' }, body);
-  box(-15, -18, 26, 13, D.map(v => v * .65), '#F2C230', '#FFE07A', '#C99A14', car);  // car body
-  el('rect', { x: -15, y: -18, width: 26, height: 3, fill: '#E0A91F' }, car);
-  for (const x of [-10, 6]) el('circle', { cx: x, cy: -4, r: 2.6, fill: '#2E3A59' }, car);
-  const num = document.getElementById('loader-num'), bar = num.parentNode;
-  const place = pct => { const k = pct / 100 * L, a = at(k), b = at(k + 1), deg = Math.max(-30, Math.min(30, Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI));
-    car.setAttribute('transform', `translate(${a.x + D[0] * .1} ${a.y + 2}) rotate(${deg})`); num.textContent = Math.round(pct) + '%'; bar.setAttribute('aria-valuenow', Math.round(pct)); };
+  const F = [[0,0,117,96,93,237],[117,0,117,95,97,220],[234,0,117,96,105,198],[351,0,103,96,144,170],[468,0,100,95,156,168],[585,0,99,95,163,168],[702,0,99,95,170,168],[819,0,99,95,177,168],[936,0,98,95,184,168],[1053,0,111,93,163,185],[0,101,114,95,160,178],[117,101,113,95,167,162],[234,101,105,93,193,141],[351,101,97,93,217,128],[468,101,97,93,224,128],[585,101,95,93,232,128],[702,101,95,93,239,128],[819,101,95,93,246,128],[936,101,99,96,245,131],[1053,101,109,94,228,142],[0,202,110,95,232,133],[117,202,107,90,247,122],[234,202,94,93,279,101],[351,202,93,93,287,101],[468,202,93,93,294,101],[585,202,93,93,301,101],[702,202,91,93,309,101],[819,202,91,93,316,101],[936,202,99,98,334,113],[1053,202,96,93,349,134],[0,303,94,96,355,140],[117,303,96,99,348,129],[234,303,89,93,352,128],[351,303,88,93,359,128],[468,303,88,93,366,128],[585,303,88,93,373,128],[702,303,87,93,380,128],[819,303,87,93,387,128],[936,303,87,93,394,128],[1053,303,86,93,402,128],[0,404,85,93,409,128],[117,404,85,93,416,128],[234,404,85,93,423,128],[351,404,84,93,430,128],[468,404,84,93,437,128],[585,404,84,93,444,128],[702,404,86,95,452,128],[819,404,91,94,476,154],[936,404,93,91,487,174],[1053,404,92,93,492,186],[0,505,91,100,482,169],[117,505,83,95,487,168],[234,505,93,101,499,171],[351,505,93,93,520,203],[468,505,91,95,525,212],[585,505,85,96,515,195],[702,505,84,95,521,195],[819,505,92,99,539,208],[936,505,95,93,553,234],[1053,505,92,100,553,232],[0,606,84,96,548,221],[117,606,85,96,554,221],[234,606,85,96,561,221],[351,606,86,96,567,221],[468,606,86,96,574,221],[585,606,89,97,576,222],[702,606,99,95,558,236],[819,606,100,97,561,228],[936,606,100,94,572,217],[1053,606,90,96,604,196],[0,707,89,95,614,195],[117,707,90,95,620,195],[234,707,90,95,627,195],[351,707,90,95,634,195],[468,707,91,95,640,195],[585,707,99,94,628,207],[702,707,104,96,621,206],[819,707,104,96,628,195],[936,707,98,96,654,177],[1053,707,93,95,674,168],[0,808,97,97,674,170],[117,808,107,95,649,185],[234,808,107,94,656,166],[351,808,100,94,688,138],[468,808,96,93,708,128],[585,808,101,95,702,136],[702,808,110,94,685,142],[819,808,110,94,695,127],[936,808,99,94,733,101],[1053,808,98,93,742,101],[0,909,99,93,749,101],[117,909,99,93,756,101],[234,909,99,93,763,101],[351,909,100,93,769,101],[468,909,112,93,745,118],[585,909,114,93,745,110],[702,909,114,94,754,92],[819,909,107,94,784,68],[936,909,102,94,805,58],[1053,909,103,94,811,58],[0,1010,103,94,818,58]]; // per frame: [x, y, w, h] in the sheet, then where it goes on the track picture
+  const cv = document.getElementById('loader-canvas'), g = cv.getContext('2d'), num = document.getElementById('loader-num'), bar = num.parentNode;
+  const track = new Image(), car = new Image(); track.src = 'img/loader/track.webp'; car.src = 'img/loader/car.webp';
+  let drawn = -1;
+  const draw = pct => {
+    const i = Math.round(pct / 100 * (F.length - 1)), key = i + (car.complete ? 1000 : 0) + (track.complete ? 2000 : 0);
+    num.textContent = Math.round(pct) + '%'; bar.setAttribute('aria-valuenow', Math.round(pct));
+    if (key === drawn) return; drawn = key;
+    g.clearRect(0, 0, cv.width, cv.height);
+    if (track.complete && track.naturalWidth) g.drawImage(track, 0, 0);
+    if (car.complete && car.naturalWidth) { const [sx, sy, w, h, x, y] = F[i]; g.drawImage(car, sx, sy, w, h, x, y, w, h); }
+  };
   // How much has loaded: the files the park needs, the 3D library counted heavier.
   let got = 0, target = 3, shown = 0, done = null, last = performance.now();
-  const weight = n => /three\.module/.test(n) ? 14 : /\.js$/.test(n) ? 1 : /\.(woff2|css|svg)$/.test(n) ? .5 : 0, TOTAL = 30;
+  const weight = n => /three\.module/.test(n) ? 14 : /\/js\/.*\.js$/.test(n) ? 1 : /\.(woff2|css)$/.test(n) ? .5 : 0, TOTAL = 30;
   try { new PerformanceObserver(list => { for (const e of list.getEntries()) got += weight(e.name.split('?')[0]); target = Math.max(target, Math.min(92, got / TOTAL * 92)); }).observe({ type: 'resource', buffered: true }); } catch { /* no timing: the slow creep below still moves */ }
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const step = now => {
-    if (!svg.isConnected) return;
+    if (!cv.isConnected) return;
     const dt = Math.min(.1, (now - last) / 1000); last = now;
     if (!done) target = Math.min(92, target + dt * 1.5); // keeps creeping, so it never looks stuck
     shown = still ? target : shown + (target - shown) * Math.min(1, dt * (done ? 7 : 3));
-    place(shown);
-    if (done && shown > 99.5) { place(100); const d = done; done = null; return d(); }
+    draw(shown);
+    if (done && shown > 99.5) { draw(100); const d = done; done = null; return d(); }
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
