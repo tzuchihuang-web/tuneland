@@ -12,12 +12,12 @@
 <link rel="stylesheet" href="css/style.css">
 <style>
 /* Loading screen: shown from the first paint until the park is drawn. */
-#loader { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; align-content: center; gap: 18px; background: #E5F3FF; transition: opacity .45s ease; }
+#loader { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; align-content: center; gap: 14px; background: #E5F3FF; transition: opacity .45s ease; }
 #loader.done { opacity: 0; pointer-events: none; }
-#loader canvas { width: min(520px, 90vw); height: auto; aspect-ratio: 1040 / 440; }
-.loader-pct { display: grid; justify-items: center; gap: 4px; font-family: "IBM Plex Mono", ui-monospace, monospace; color: #1B1540; }
-.loader-pct b { font-size: 1.8rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.loader-pct span { font-size: .9rem; font-weight: 600; letter-spacing: .04em; }
+#loader canvas { width: min(416px, 72vw); height: auto; aspect-ratio: 1040 / 440; }
+.loader-pct { display: grid; justify-items: center; gap: 3px; font-family: "IBM Plex Mono", ui-monospace, monospace; color: #1B1540; }
+.loader-pct b { font-size: 1.44rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.loader-pct span { font-size: .72rem; font-weight: 600; letter-spacing: .04em; }
 @media (prefers-reduced-motion: reduce) { #loader { transition: none; } }
 </style>
 </head>
