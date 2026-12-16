@@ -13,11 +13,13 @@ window.render = async (cfg) => {
   const canvas = document.getElementById('c');
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
   r.setPixelRatio(1); r.setSize(W * scale, H * scale, false); r.setClearColor(0x000000, 0);
-  r.outputColorSpace = THREE.SRGBColorSpace;
+  r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = cfg.exposure || 1.05; // the game uses 1.05
   const scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xe9f4ff, 0x7aa86a, 1.3));
   const sun = new THREE.DirectionalLight(0xfff0d6, 2.4); sun.position.set(30, 50, 35); sun.target.position.set(40, 0, 0); scene.add(sun, sun.target);
   const song = demoSong(); song.env = env || 'meadow';
+  // Only the opening bars: the track ends cleanly where the picture ends.
+  if (cfg.bars) { song.bars = cfg.bars; const end = cfg.bars * 4; song.melody = song.melody.filter(n => n.start < end).map(n => ({ ...n, dur: Math.min(n.dur, end - n.start) })); for (const k of ['chords', 'dyn']) if (Array.isArray(song[k])) song[k] = song[k].slice(0, cfg.bars); }
   const track = buildTrack(song, { tunnels: false, env: song.env }); scene.add(track);
   for (const k of cfg.hide || []) track.traverse(o => { if (o.name === k) o.visible = false; });
   const camera = new THREE.PerspectiveCamera(cfg.fov || 30, W / H, 0.5, 500);
@@ -27,6 +29,7 @@ window.render = async (cfg) => {
   const base = shot().toDataURL('image/png');
   // 2. the car with its rider, at each point; crop round the car from a full render (track included, so it overlaps exactly)
   const car = buildCar(); const rider = buildAvatar({ ...defaultLook(), ...cfg.rider }); rider.position.set(-0.2, 0.55, 0); rider.rotation.y = Math.PI / 2; rider.scale.setScalar(0.85); car.add(rider); scene.add(car);
+  if (cfg.carOnly) track.visible = false; // the car alone: tiny frames, drawn over the track picture
   const out = [], tmp = document.createElement('canvas'), g = tmp.getContext('2d');
   for (let i = 0; i < frames; i++) {
     const b = b0 + (b1 - b0) * i / (frames - 1);
@@ -36,7 +39,7 @@ window.render = async (cfg) => {
     for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
       const p = new THREE.Vector3(x, y, z).project(camera); const px = (p.x + 1) / 2 * W * scale, py = (1 - p.y) / 2 * H * scale;
       x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); }
-    const pad = 4 * scale; x0 = Math.floor(x0 - pad); y0 = Math.floor(y0 - pad); x1 = Math.ceil(x1 + pad); y1 = Math.ceil(y1 + pad);
+    const pad = 2 * scale, ev = v => 2 * Math.round(v / 2); x0 = ev(x0 - pad); y0 = ev(y0 - pad); x1 = ev(x1 + pad); y1 = ev(y1 + pad);
     shot(); tmp.width = x1 - x0; tmp.height = y1 - y0; g.clearRect(0, 0, tmp.width, tmp.height); g.drawImage(canvas, x0, y0, tmp.width, tmp.height, 0, 0, tmp.width, tmp.height);
     out.push({ x: x0, y: y0, w: tmp.width, h: tmp.height, url: tmp.toDataURL('image/png') });
   }
